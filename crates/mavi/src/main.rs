@@ -42,7 +42,10 @@ blends presets slowly. It lowers the risk, but it does not remove it.
   q       quit";
 
 fn main() {
-    let args = match args::parse(std::env::args().skip(1)) {
+    let arguments = std::env::args_os()
+        .skip(1)
+        .map(|a| a.to_string_lossy().into_owned());
+    let args = match args::parse(arguments) {
         Ok(Parsed::Run(args)) => args,
         Ok(Parsed::Help) => {
             print!("{}", args::HELP);
@@ -72,15 +75,25 @@ fn main() {
 }
 
 fn run(args: &Args, settings: &mut Settings) -> io::Result<()> {
-    let mut out = io::stdout();
+    // ALSA can print to stderr while it probes devices, so this comes before the screen.
+    let capture = Capture::open();
+    // The colors are the picture, so NO_COLOR does not apply.
+    style::force_color_output(true);
+    let mut out = io::BufWriter::with_capacity(1 << 20, io::stdout());
     terminal::enable_raw_mode()?;
-    execute!(out, terminal::EnterAlternateScreen, cursor::Hide)?;
+    execute!(
+        out,
+        terminal::EnterAlternateScreen,
+        cursor::Hide,
+        terminal::DisableLineWrap
+    )?;
     let default_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         restore();
         default_hook(info);
     }));
-    let result = play(&mut out, args, settings);
+    let result = play(&mut out, args, settings, capture);
+    let _ = out.flush();
     restore();
     result
 }
@@ -90,6 +103,7 @@ fn restore() {
     let _ = execute!(
         out,
         style::ResetColor,
+        terminal::EnableLineWrap,
         cursor::Show,
         terminal::LeaveAlternateScreen
     );
@@ -210,7 +224,12 @@ impl Player {
     }
 }
 
-fn play(out: &mut impl Write, args: &Args, settings: &mut Settings) -> io::Result<()> {
+fn play(
+    out: &mut impl Write,
+    args: &Args,
+    settings: &mut Settings,
+    capture: Result<Capture, String>,
+) -> io::Result<()> {
     if !settings.warning_accepted && !accept_warning(out, settings)? {
         return Ok(());
     }
@@ -237,7 +256,6 @@ fn play(out: &mut impl Write, args: &Args, settings: &mut Settings) -> io::Resul
         switched: Instant::now(),
     };
     player.show(1, Transition::Cut);
-    let capture = Capture::open();
     let source = match &capture {
         Ok(capture) => capture.source().to_string(),
         Err(e) => format!("no audio: {e}"),
