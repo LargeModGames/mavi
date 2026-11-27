@@ -337,7 +337,8 @@ fn play(
         return Ok(());
     }
     let (mut cols, mut rows) = terminal::size()?;
-    let mut size = graphics::image_size(display.mode, (cols, rows), display.cell);
+    let mut cell = display.cell;
+    let mut size = graphics::image_size(display.mode, (cols, rows), cell);
     let config = Config {
         width: size.width,
         height: size.height,
@@ -384,14 +385,6 @@ fn play(
         let frame_start = Instant::now();
         while event::poll(Duration::ZERO)? {
             let event = event::read()?;
-            if let Event::Resize(new_cols, new_rows) = event {
-                (cols, rows) = (new_cols, new_rows);
-                size = graphics::image_size(display.mode, (cols, rows), display.cell);
-                player.engine.resize(size.width, size.height);
-                redraw = true;
-                queue!(out, terminal::Clear(ClearType::All))?;
-                continue;
-            }
             let Some(key) = pressed(&event) else {
                 continue;
             };
@@ -408,6 +401,21 @@ fn play(
                 }
                 _ => {}
             }
+        }
+        // Read every frame: a resize before the event reader started sends no event, and a
+        // terminal such as foot changes its size and font when its window first shows.
+        let now = terminal::size()?;
+        if now != (cols, rows) {
+            (cols, rows) = now;
+            if let Ok(window) = terminal::window_size()
+                && let Some(new_cell) = graphics::cell_size(&window)
+            {
+                cell = new_cell;
+            }
+            size = graphics::image_size(display.mode, (cols, rows), cell);
+            player.engine.resize(size.width, size.height);
+            redraw = true;
+            queue!(out, terminal::Clear(ClearType::All))?;
         }
         if !hold && player.switched.elapsed().as_secs_f64() > SECONDS_PER_PRESET {
             player.step(1);

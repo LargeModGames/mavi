@@ -120,6 +120,16 @@ fn da1_end(reply: &[u8]) -> Option<usize> {
     (reply[start + len] == b'c').then_some(start + len)
 }
 
+/// The cell size from the window size in pixels, when the terminal reports one.
+pub fn cell_size(window: &crossterm::terminal::WindowSize) -> Option<(u32, u32)> {
+    (window.width > 0 && window.height > 0 && window.columns > 0 && window.rows > 0).then(|| {
+        (
+            u32::from(window.width / window.columns).max(1),
+            u32::from(window.height / window.rows).max(1),
+        )
+    })
+}
+
 /// The engine size and the Sixel enlargement for `cols` by `rows` cells, one row left for
 /// the status line.
 pub fn image_size(graphics: Graphics, (cols, rows): (u16, u16), cell: (u32, u32)) -> Size {
@@ -199,6 +209,24 @@ mod tests {
         assert_eq!(parse(b"\x1b[?62;4"), Support::default());
         assert_eq!(da1_end(b"\x1b[?62;4"), None);
         assert_eq!(parse(b"\x1b[?62;22c").best(), Graphics::Blocks);
+    }
+
+    #[test]
+    fn the_cell_size_comes_from_the_window_pixels_when_reported() {
+        use crossterm::terminal::WindowSize;
+        let foot = WindowSize {
+            rows: 44,
+            columns: 88,
+            width: 880,
+            height: 968,
+        };
+        assert_eq!(cell_size(&foot), Some((10, 22)));
+        let unreported = WindowSize {
+            width: 0,
+            height: 0,
+            ..foot
+        };
+        assert_eq!(cell_size(&unreported), None);
     }
 
     #[test]
