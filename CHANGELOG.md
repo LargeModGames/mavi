@@ -23,6 +23,8 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project us
   from `--textures` folders (`.jpg`, `.png`, `.tga`). Folders whose name starts with `_`
   are skipped.
 - The audio capture opens again when it fails or the default output changes.
+- Real pixels through the Kitty and Sixel image protocols. mavi asks the terminal at
+  start and takes the best protocol; `--graphics kitty|sixel|blocks` chooses one.
 
 ### Changed
 
