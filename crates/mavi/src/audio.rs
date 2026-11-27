@@ -73,6 +73,9 @@ fn open_loopback(host: &cpal::Host) -> Result<Capture, String> {
 
 #[cfg(target_os = "linux")]
 fn open_monitor(host: &cpal::Host) -> Result<Capture, String> {
+    if host.id() == cpal::HostId::PipeWire {
+        return open_default_sink(host);
+    }
     let mut devices: Vec<Device> = host.input_devices().map_err(|e| e.to_string())?.collect();
     let labels: Vec<String> = devices.iter().map(device_label).collect();
     let index = best_monitor(&labels).ok_or("no monitor device")?;
@@ -80,6 +83,19 @@ fn open_monitor(host: &cpal::Host) -> Result<Capture, String> {
     let config = device.default_input_config().map_err(|e| e.to_string())?;
     let source = format!("monitor: {}", device_name(&device));
     start(&device, config, source)
+}
+
+/// PipeWire's `default_sink` device: an input stream on it captures what plays on the
+/// default output, as cava and spotatui do.
+#[cfg(target_os = "linux")]
+fn open_default_sink(host: &cpal::Host) -> Result<Capture, String> {
+    let device = host
+        .input_devices()
+        .map_err(|e| e.to_string())?
+        .find(|d| d.description().is_ok_and(|d| d.name() == "default_sink"))
+        .ok_or("no default sink")?;
+    let config = device.default_input_config().map_err(|e| e.to_string())?;
+    start(&device, config, "monitor: default output".to_string())
 }
 
 fn open_default_input(host: &cpal::Host) -> Result<Capture, String> {
