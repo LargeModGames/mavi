@@ -1,7 +1,5 @@
 //! The command line.
 
-#![allow(dead_code)]
-
 use std::path::PathBuf;
 
 /// What the user asked for.
@@ -26,10 +24,135 @@ pub struct Args {
 }
 
 /// The `--help` text.
-pub const HELP: &str = "";
+pub const HELP: &str = "\
+usage: mavi [--photosensitive] [preset folder]
+
+mavi plays MilkDrop presets to the music on your computer, in the terminal.
+
+Without a preset folder, mavi plays its built-in presets. A folder is searched
+for .milk files, also in its subfolders.
+
+options:
+  --photosensitive   start in the photosensitive mode
+  -h, --help         print this help
+  -V, --version      print the version
+
+keys:
+  n, Right           next preset
+  p, Left            previous preset
+  space              hold the preset
+  f                  photosensitive mode on or off
+  q, Esc             quit
+
+The settings file is settings.txt in the mavi folder in your config directory.
+
+MilkDrop presets may contain flashing lights, fast motion and patterns. The
+photosensitive mode lowers the risk of a seizure, but it does not remove it.
+";
 
 /// Parses the arguments after the program name. An error is a message for the user.
 pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Parsed, String> {
-    let _ = args.into_iter();
-    todo!()
+    let mut run = Args::default();
+    for arg in args {
+        match arg.as_str() {
+            "-h" | "--help" => return Ok(Parsed::Help),
+            "-V" | "--version" => return Ok(Parsed::Version),
+            "--photosensitive" => run.photosensitive = true,
+            option if option.starts_with('-') => return Err(format!("unknown option: {arg}")),
+            _ if run.folder.is_some() => {
+                return Err(format!("only one preset folder, but also got: {arg}"));
+            }
+            _ => {
+                let folder = PathBuf::from(&arg);
+                if !folder.is_dir() {
+                    return Err(format!("no such folder: {arg}"));
+                }
+                run.folder = Some(folder);
+            }
+        }
+    }
+    Ok(Parsed::Run(run))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse_strs(args: &[&str]) -> Result<Parsed, String> {
+        parse(args.iter().map(|arg| arg.to_string()))
+    }
+
+    fn existing_folder() -> String {
+        std::env::temp_dir().to_string_lossy().into_owned()
+    }
+
+    #[test]
+    fn no_arguments_play_the_built_in_presets() {
+        assert_eq!(parse_strs(&[]), Ok(Parsed::Run(Args::default())));
+    }
+
+    #[test]
+    fn a_folder_and_the_photosensitive_flag_are_kept() {
+        let folder = existing_folder();
+        assert_eq!(
+            parse_strs(&["--photosensitive", &folder]),
+            Ok(Parsed::Run(Args {
+                folder: Some(PathBuf::from(&folder)),
+                photosensitive: true,
+            }))
+        );
+    }
+
+    #[test]
+    fn help_and_version_have_short_and_long_forms() {
+        assert_eq!(parse_strs(&["-h"]), Ok(Parsed::Help));
+        assert_eq!(parse_strs(&["--help"]), Ok(Parsed::Help));
+        assert_eq!(parse_strs(&["-V"]), Ok(Parsed::Version));
+        assert_eq!(parse_strs(&["--version"]), Ok(Parsed::Version));
+    }
+
+    #[test]
+    fn an_unknown_option_is_an_error_that_names_it() {
+        let error = parse_strs(&["--loud"]).unwrap_err();
+        assert!(error.contains("--loud"), "{error}");
+    }
+
+    #[test]
+    fn a_second_folder_is_an_error_that_names_it() {
+        let folder = existing_folder();
+        let error = parse_strs(&[&folder, &folder]).unwrap_err();
+        assert!(error.contains(&folder), "{error}");
+    }
+
+    #[test]
+    fn a_missing_folder_is_an_error() {
+        let missing = std::env::temp_dir()
+            .join("mavi-no-such-folder-7f3a")
+            .to_string_lossy()
+            .into_owned();
+        assert_eq!(
+            parse_strs(&[&missing]),
+            Err(format!("no such folder: {missing}"))
+        );
+    }
+
+    #[test]
+    fn the_help_lists_the_keys_and_the_settings_place() {
+        for text in [
+            "--photosensitive",
+            "--help",
+            "--version",
+            "space",
+            "Esc",
+            "the mavi folder in your config directory",
+        ] {
+            assert!(HELP.contains(text), "{text}");
+        }
+    }
+
+    #[test]
+    fn the_help_says_may_and_never_safe() {
+        assert!(HELP.contains("may contain flashing lights"));
+        assert!(!HELP.to_lowercase().contains("safe"));
+    }
 }
