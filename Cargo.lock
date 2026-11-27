@@ -1728,8 +1728,9 @@ dependencies = [
 
 [[package]]
 name = "tidewarp"
-version = "0.2.0"
-source = "git+https://github.com/LargeModGames/tidewarp#830a67329cc70bc4419b531603bd9cd866747573"
+version = "0.2.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ee00d0455e6fffdb1cefb32b9eb034da7da59531c3eb327f1f62b4107266dc16"
 dependencies = [
  "bytemuck",
  "image",
