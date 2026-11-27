@@ -84,6 +84,11 @@ pub fn draw(
         bg = Some(cell.bottom);
         cursor = Some((x + 1, y));
     }
+    // A preset file name can hold escape codes; they must not reach the terminal.
+    let status: String = status
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
     queue!(
         out,
         MoveTo(0, frame.rows),
@@ -180,6 +185,15 @@ mod tests {
             status_line(1, "héll")
         );
         assert_eq!(drawn(&frame, Some(&frame), "ö"), status_line(1, "ö   "));
+    }
+
+    #[test]
+    fn control_characters_in_the_status_line_become_spaces() {
+        let frame = Frame::from_rgba(&image(4, 2, |_, _| [0; 3]), 4, 2);
+        assert_eq!(
+            drawn(&frame, Some(&frame), "a\u{1b}[2J"),
+            status_line(1, "a [2")
+        );
     }
 
     #[test]
