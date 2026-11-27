@@ -80,13 +80,7 @@ fn run(args: &Args, settings: &mut Settings) -> io::Result<()> {
     // The colors are the picture, so NO_COLOR does not apply.
     style::force_color_output(true);
     let mut out = io::BufWriter::with_capacity(1 << 20, io::stdout());
-    terminal::enable_raw_mode()?;
-    execute!(
-        out,
-        terminal::EnterAlternateScreen,
-        cursor::Hide,
-        terminal::DisableLineWrap
-    )?;
+    let terminal = Terminal::enter(&mut out)?;
     let default_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         restore();
@@ -94,8 +88,32 @@ fn run(args: &Args, settings: &mut Settings) -> io::Result<()> {
     }));
     let result = play(&mut out, args, settings, capture);
     let _ = out.flush();
-    restore();
+    drop(terminal);
     result
+}
+
+/// Raw mode and the alternate screen; dropping it restores the terminal, also when the
+/// setup failed halfway.
+struct Terminal;
+
+impl Terminal {
+    fn enter(out: &mut impl Write) -> io::Result<Terminal> {
+        terminal::enable_raw_mode()?;
+        let guard = Terminal;
+        execute!(
+            out,
+            terminal::EnterAlternateScreen,
+            cursor::Hide,
+            terminal::DisableLineWrap
+        )?;
+        Ok(guard)
+    }
+}
+
+impl Drop for Terminal {
+    fn drop(&mut self) {
+        restore();
+    }
 }
 
 fn restore() {
