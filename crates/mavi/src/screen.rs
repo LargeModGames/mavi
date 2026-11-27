@@ -17,7 +17,7 @@ pub struct Cell {
 }
 
 /// An image as terminal cells.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Frame {
     cols: u16,
     rows: u16,
@@ -27,25 +27,29 @@ pub struct Frame {
 impl Frame {
     /// Packs an RGBA image of `width` by `height` pixels into `width` columns and
     /// `height / 2` rows (an odd last pixel row is dropped).
+    #[cfg(test)]
     pub fn from_rgba(rgba: &[u8], width: usize, height: usize) -> Frame {
+        let mut frame = Frame::default();
+        frame.fill(rgba, width, height);
+        frame
+    }
+
+    /// Packs an image like [`Frame::from_rgba`], reusing this frame's cell buffer.
+    pub fn fill(&mut self, rgba: &[u8], width: usize, height: usize) {
         let rows = height / 2;
         let pixel = |x: usize, y: usize| {
             let i = (y * width + x) * 4;
             [rgba[i], rgba[i + 1], rgba[i + 2]]
         };
-        let cells = (0..rows)
-            .flat_map(|y| {
-                (0..width).map(move |x| Cell {
-                    top: pixel(x, 2 * y),
-                    bottom: pixel(x, 2 * y + 1),
-                })
+        self.cells.clear();
+        self.cells.extend((0..rows).flat_map(|y| {
+            (0..width).map(move |x| Cell {
+                top: pixel(x, 2 * y),
+                bottom: pixel(x, 2 * y + 1),
             })
-            .collect();
-        Frame {
-            cols: width as u16,
-            rows: rows as u16,
-            cells,
-        }
+        }));
+        self.cols = width as u16;
+        self.rows = rows as u16;
     }
 }
 

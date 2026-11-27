@@ -295,7 +295,8 @@ fn play(
     let mut hold = false;
     let mut samples = Vec::new();
     let mut rgba = Vec::new();
-    let mut previous: Option<Frame> = None;
+    let (mut frame, mut previous) = (Frame::default(), Frame::default());
+    let mut redraw = true;
     let mut frame_seconds = FRAME_TIME.as_secs_f64();
     loop {
         let frame_start = Instant::now();
@@ -304,7 +305,7 @@ fn play(
             if let Event::Resize(cols, rows) = event {
                 let (w, h) = image_size((cols, rows));
                 player.engine.resize(w, h);
-                previous = None;
+                redraw = true;
                 queue!(out, terminal::Clear(ClearType::All))?;
                 continue;
             }
@@ -353,7 +354,7 @@ fn play(
             }
             Err(e) => return Err(io::Error::other(e.to_string())),
         }
-        let frame = Frame::from_rgba(&rgba, w, h);
+        frame.fill(&rgba, w, h);
         let title = format!(
             "{}{}{}",
             player.name,
@@ -366,9 +367,10 @@ fn play(
         );
         let fps = format!("{:.0} fps", 1.0 / frame_seconds.max(1e-3));
         let status = status_line(w, &title, &source, &fps);
-        screen::draw(out, &frame, previous.as_ref(), &status)?;
+        screen::draw(out, &frame, (!redraw).then_some(&previous), &status)?;
         out.flush()?;
-        previous = Some(frame);
+        std::mem::swap(&mut frame, &mut previous);
+        redraw = false;
 
         if let Some(rest) = FRAME_TIME.checked_sub(frame_start.elapsed()) {
             std::thread::sleep(rest);
