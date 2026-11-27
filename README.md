@@ -47,6 +47,22 @@ mavi plays what your computer plays:
 
 Without a GPU, mavi plays the presets that need no shaders on the CPU.
 
+## Where to find presets
+
+mavi ships only tidewarp's few built-in presets, because almost no preset pack has a
+licence that permits redistribution. Download a pack and point mavi at its folder:
+
+- [Cream of the Crop](https://github.com/projectM-visualizer/presets-cream-of-the-crop):
+  Jason Fletcher's selection of the best released MilkDrop presets, about 9,800 of them,
+  sorted into folders by style. Start here.
+- [projectM classic](https://github.com/projectM-visualizer/presets-projectm-classic)
+  (about 4,200 presets), the
+  [original MilkDrop pack](https://github.com/projectM-visualizer/presets-milkdrop-original)
+  and [En D's presets](https://github.com/projectM-visualizer/presets-en-d).
+- [The MilkDrop texture pack](https://github.com/projectM-visualizer/presets-milkdrop-texture-pack):
+  textures that many presets sample. mavi does not load textures yet, so such presets
+  draw a grey surface where the texture would be.
+
 ## Status
 
 Early development. Planned next: favourite presets, MilkDrop 3 double presets
