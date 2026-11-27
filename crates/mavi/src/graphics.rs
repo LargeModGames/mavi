@@ -58,7 +58,8 @@ const QUERY: &[u8] = b"\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\\x1b[16t\x1b[c"
 pub const DEFAULT_CELL: (u32, u32) = (10, 20);
 
 /// Asks the terminal, in raw mode, what it supports. Without a reply in `timeout` it
-/// supports nothing; the reader thread then stays until a reply or a key ends it.
+/// supports nothing; the reader thread then stays, and takes key presses, until a late
+/// reply arrives.
 pub fn query(out: &mut impl Write, timeout: Duration) -> io::Result<Support> {
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
@@ -75,9 +76,18 @@ pub fn query(out: &mut impl Write, timeout: Duration) -> io::Result<Support> {
     });
     out.write_all(QUERY)?;
     out.flush()?;
-    Ok(rx
+    let mut support = rx
         .recv_timeout(timeout)
-        .map_or_else(|_| Support::default(), |r| parse(&r)))
+        .map_or_else(|_| Support::default(), |r| parse(&r));
+    let term_program = std::env::var("TERM_PROGRAM").ok();
+    support.kitty |= cfg!(windows) && kitty_behind_conpty(term_program.as_deref());
+    Ok(support)
+}
+
+/// On Windows, ConPTY drops the reply to the Kitty query, so a terminal known to show
+/// Kitty images counts by its name.
+fn kitty_behind_conpty(term_program: Option<&str>) -> bool {
+    term_program == Some("WezTerm")
 }
 
 pub fn parse(reply: &[u8]) -> Support {
@@ -171,6 +181,16 @@ mod tests {
     fn a_kitty_reply_wins_over_sixel() {
         let reply = b"\x1b_Gi=31;OK\x1b\\\x1b[6;18;9t\x1b[?62;4;22c";
         assert_eq!(parse(reply).best(), Graphics::Kitty);
+    }
+
+    #[test]
+    fn wezterm_on_windows_answers_without_kitty_but_is_known_by_name() {
+        // The reply WezTerm gives through ConPTY: the Kitty answer is cut to its last byte.
+        let reply = b"\\\x1b[?65;4;6;18;22;52c";
+        assert_eq!(parse(reply).best(), Graphics::Sixel);
+        assert!(kitty_behind_conpty(Some("WezTerm")));
+        assert!(!kitty_behind_conpty(Some("vscode")));
+        assert!(!kitty_behind_conpty(None));
     }
 
     #[test]
