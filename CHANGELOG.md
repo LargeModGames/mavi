@@ -19,3 +19,11 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project us
   a settings file in the config folder.
 - On the GPU through tidewarp, with a fall back to the CPU when no GPU opens or the
   GPU fails.
+- Disk textures: presets that sample images by name get them from the preset folder and
+  from `--textures` folders (`.jpg`, `.png`, `.tga`). Folders whose name starts with `_`
+  are skipped.
+- The audio capture opens again when it fails or the default output changes.
+
+### Changed
+
+- The status line keeps the keys visible and cuts a long preset name.
