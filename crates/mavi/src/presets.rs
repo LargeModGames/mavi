@@ -103,8 +103,15 @@ fn builtins(gpu: bool) -> Vec<Entry> {
     shader.iter().chain(ALL).map(Entry::Builtin).collect()
 }
 
-/// Every `.milk` file under `folder`; each directory is visited once, so symlink loops end.
+/// Every `.milk` file under `folder`.
 fn milk_files(folder: &Path) -> Vec<PathBuf> {
+    files_under(folder, is_milk)
+}
+
+/// Every file under `folder` that `keep` accepts. Each directory is visited once, so
+/// symlink loops end, and directories whose name starts with `_` are skipped, as preset
+/// packs mark broken or unfinished presets that way.
+pub fn files_under(folder: &Path, keep: impl Fn(&Path) -> bool) -> Vec<PathBuf> {
     let mut files = Vec::new();
     let mut visited = HashSet::new();
     let mut pending = vec![folder.to_path_buf()];
@@ -121,8 +128,10 @@ fn milk_files(folder: &Path) -> Vec<PathBuf> {
         for entry in entries.flatten() {
             let path = entry.path();
             if path.is_dir() {
-                pending.push(path);
-            } else if is_milk(&path) {
+                if !entry.file_name().to_string_lossy().starts_with('_') {
+                    pending.push(path);
+                }
+            } else if keep(&path) {
                 files.push(path);
             }
         }
