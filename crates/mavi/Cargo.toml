@@ -18,7 +18,8 @@ workspace = true
 cpal = "0.18.2"
 crossterm = "0.29.0"
 dirs = "7.0.0"
-tidewarp = { version = "0.2", features = ["gpu"] }
+# A git dependency until a tidewarp release has disk textures.
+tidewarp = { git = "https://github.com/LargeModGames/tidewarp", features = ["gpu", "textures"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # PipeWire first, as cava and spotatui capture the music output on Linux.

@@ -1,6 +1,6 @@
 //! The command line.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// What the user asked for.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -21,19 +21,24 @@ pub struct Args {
     pub folder: Option<PathBuf>,
     /// Start in the photosensitive mode.
     pub photosensitive: bool,
+    /// More folders with the images that presets sample, besides the preset folder.
+    pub textures: Vec<PathBuf>,
 }
 
 /// The `--help` text.
 pub const HELP: &str = "\
-usage: mavi [--photosensitive] [preset folder]
+usage: mavi [--photosensitive] [--textures FOLDER]... [preset folder]
 
 mavi plays MilkDrop presets to the music on your computer, in the terminal.
 
 Without a preset folder, mavi plays its built-in presets. A folder is searched
-for .milk files, also in its subfolders.
+for .milk files, also in its subfolders; folders whose name starts with _ are
+skipped. The images that presets sample (.jpg, .png, .tga) are found in the
+preset folder and in every --textures folder.
 
 options:
   --photosensitive   start in the photosensitive mode
+  --textures FOLDER  also read texture images from this folder
   -h, --help         print this help
   -V, --version      print the version
 
@@ -53,11 +58,19 @@ photosensitive mode lowers the risk of a seizure, but it does not remove it.
 /// Parses the arguments after the program name. An error is a message for the user.
 pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Parsed, String> {
     let mut run = Args::default();
-    for arg in args {
+    let mut args = args.into_iter();
+    while let Some(arg) = args.next() {
         match arg.as_str() {
             "-h" | "--help" => return Ok(Parsed::Help),
             "-V" | "--version" => return Ok(Parsed::Version),
             "--photosensitive" => run.photosensitive = true,
+            "--textures" => {
+                let folder = args.next().ok_or("--textures needs a folder")?;
+                if !Path::new(&folder).is_dir() {
+                    return Err(format!("no such folder: {folder}"));
+                }
+                run.textures.push(PathBuf::from(folder));
+            }
             option if option.starts_with('-') => return Err(format!("unknown option: {arg}")),
             _ if run.folder.is_some() => {
                 return Err(format!("only one preset folder, but also got: {arg}"));
@@ -99,7 +112,22 @@ mod tests {
             Ok(Parsed::Run(Args {
                 folder: Some(PathBuf::from(&folder)),
                 photosensitive: true,
+                textures: Vec::new(),
             }))
+        );
+    }
+
+    #[test]
+    fn texture_folders_are_collected_and_need_a_folder() {
+        let folder = existing_folder();
+        let Ok(Parsed::Run(args)) = parse_strs(&["--textures", &folder, "--textures", &folder])
+        else {
+            panic!("not a run");
+        };
+        assert_eq!(args.textures.len(), 2);
+        assert_eq!(
+            parse_strs(&["--textures"]),
+            Err("--textures needs a folder".to_string())
         );
     }
 

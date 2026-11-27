@@ -5,8 +5,10 @@ mod audio;
 mod presets;
 mod screen;
 mod settings;
+mod textures;
 
 use std::io::{self, Write};
+use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime};
 
 use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
@@ -19,6 +21,7 @@ use audio::Capture;
 use presets::Playlist;
 use screen::Frame;
 use settings::Settings;
+use textures::TextureFiles;
 
 /// Seconds before the next preset blends in, unless the preset is held.
 const SECONDS_PER_PRESET: f64 = 30.0;
@@ -231,6 +234,7 @@ struct Player {
     loaded: Option<PresetId>,
     name: String,
     switched: Instant,
+    textures: TextureFiles,
 }
 
 impl Player {
@@ -242,7 +246,7 @@ impl Player {
             if let Some(text) = entry.text()
                 && let Ok(id) = self.engine.load_preset(&text)
             {
-                if self.engine.switch_to(id, transition).is_ok() {
+                if self.start(id, transition) {
                     if let Some(old) = self.loaded.replace(id) {
                         let _ = self.engine.unload_preset(old);
                     }
@@ -260,6 +264,24 @@ impl Player {
         }
         self.name = "no preset loads".to_string();
         self.switched = Instant::now();
+    }
+
+    /// Switches to a loaded preset with the textures it samples. The engine keeps them
+    /// for the running preset only, so memory stays bounded by one or two presets.
+    fn start(&mut self, id: PresetId, transition: Transition) -> bool {
+        let mut added = Vec::new();
+        for name in self.engine.textures_needed(id) {
+            if let Some(image) = self.textures.image(&name)
+                && self.engine.add_texture(&name, image).is_ok()
+            {
+                added.push(name);
+            }
+        }
+        let switched = self.engine.switch_to(id, transition).is_ok();
+        for name in &added {
+            self.engine.remove_texture(name);
+        }
+        switched
     }
 
     fn step(&mut self, direction: isize) {
@@ -297,10 +319,17 @@ fn play(
         comfort: comfort(settings),
         ..Config::default()
     };
-    let (engine, gpu) = match Engine::with_gpu(config.clone()) {
+    let (mut engine, gpu) = match Engine::with_gpu(config.clone()) {
         Ok(engine) => (engine, true),
         Err(_) => (Engine::new(config), false),
     };
+    let textures = TextureFiles::scan(
+        args.folder
+            .iter()
+            .chain(&args.textures)
+            .map(PathBuf::as_path),
+    );
+    engine.set_texture_names(textures.names());
     let seed = SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)
         .map_or(1, |d| d.as_nanos() as u64);
@@ -311,6 +340,7 @@ fn play(
         loaded: None,
         name: String::new(),
         switched: Instant::now(),
+        textures,
     };
     player.show(1, Transition::Cut);
     let mut capture = capture;
