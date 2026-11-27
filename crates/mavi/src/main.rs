@@ -318,15 +318,21 @@ fn title(
     title
 }
 
-/// The status line for `width` columns: the keys stay on the right; when space runs
-/// out, the source goes first, then the frame rate, and then the title is cut.
+/// The columns for the text on the left of `keys` in a row of `width` columns.
+fn room(width: usize, keys: &str) -> usize {
+    width.saturating_sub(keys.chars().count() + 3)
+}
+
+/// The status line for `width` columns: the keys stay on the right, without their
+/// words when the title needs the room. When space runs out, the source goes first,
+/// then the frame rate, and then the title is cut.
 fn status_line(width: usize, title: &str, source: &str, fps: &str) -> String {
-    let keys = if width >= KEYS.chars().count() + 24 {
+    let keys = if title.chars().count() < room(width, KEYS) {
         KEYS
     } else {
         KEYS_SHORT
     };
-    let room = width.saturating_sub(keys.chars().count() + 3);
+    let room = room(width, keys);
     let candidates = [
         format!(" {title}  |  {source}  |  {fps}"),
         format!(" {title}  |  {fps}"),
@@ -341,7 +347,7 @@ fn status_line(width: usize, title: &str, source: &str, fps: &str) -> String {
 
 /// A row of `width` columns with `keys` on the right; a `left` that is too long is cut.
 fn row(width: usize, left: &str, keys: &str) -> String {
-    let room = width.saturating_sub(keys.chars().count() + 3);
+    let room = room(width, keys);
     let mut left = if left.chars().count() <= room {
         left.to_string()
     } else {
@@ -378,7 +384,11 @@ fn search_line(width: usize, search: &Search, favourites_only: bool, note: Optio
     } else {
         ""
     };
-    let count = counted(search.matches, "match", "matches");
+    let count = if search.query.is_empty() {
+        counted(search.matches, "preset", "presets")
+    } else {
+        counted(search.matches, "match", "matches")
+    };
     let found = match (note, search.matches, &search.next) {
         (Some(note), _, _) => note.to_string(),
         (None, 0, _) => format!("no match{scope}"),
@@ -764,11 +774,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_long_title_is_cut_and_the_keys_stay_visible() {
+    fn a_title_that_needs_the_room_takes_the_words_from_the_keys() {
+        let width = KEYS.chars().count() + 30;
+        let short = status_line(width, &"x".repeat(20), "loopback: Speakers", "60 fps");
+        assert!(short.ends_with(&format!("{KEYS} ")), "{short}");
+        let long = "x".repeat(40);
+        let line = status_line(width, &long, "loopback: Speakers", "60 fps");
+        assert!(line.ends_with(&format!("{KEYS_SHORT} ")), "{line}");
+        assert!(line.contains(&long) && !line.contains('\u{2026}'), "{line}");
+        assert_eq!(line.chars().count(), width);
+    }
+
+    #[test]
+    fn a_title_that_is_still_too_long_is_cut_and_the_keys_stay_visible() {
         let width = KEYS.chars().count() + 30;
         let line = status_line(width, &"x".repeat(200), "loopback: Speakers", "60 fps");
         assert_eq!(line.chars().count(), width);
-        assert!(line.ends_with(&format!("{KEYS} ")), "{line}");
+        assert!(line.ends_with(&format!("{KEYS_SHORT} ")), "{line}");
         assert!(line.contains('\u{2026}'), "{line}");
     }
 
@@ -888,6 +910,15 @@ mod tests {
         assert!(
             only.starts_with(" /swirl_  1 match, playing now "),
             "{only}"
+        );
+    }
+
+    #[test]
+    fn an_empty_search_counts_the_presets() {
+        let line = search_line(100, &search("", 9, Some("Sand Rose")), false, None);
+        assert!(
+            line.starts_with(" /_  9 presets  next: Sand Rose "),
+            "{line}"
         );
     }
 

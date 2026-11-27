@@ -33,4 +33,5 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project us
 
 ### Changed
 
-- The status line keeps the keys visible and cuts a long preset name.
+- The status line keeps the keys visible. A long preset name first takes the room of
+  the key descriptions, and is cut after that.
