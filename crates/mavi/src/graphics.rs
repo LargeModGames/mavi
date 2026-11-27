@@ -4,6 +4,9 @@
 use std::io::{self, Read, Write};
 use std::time::Duration;
 
+use tidewarp_term::Protocol;
+pub use tidewarp_term::Size;
+
 /// The image protocol.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Graphics {
@@ -170,43 +173,19 @@ pub fn cell_size(window: &crossterm::terminal::WindowSize) -> Option<(u32, u32)>
 /// The engine size and the Sixel enlargement for `cols` by `rows` cells, one row left for
 /// the status line.
 pub fn image_size(graphics: Graphics, (cols, rows): (u16, u16), cell: (u32, u32)) -> Size {
-    let (cols, rows) = (
-        u32::from(cols.max(1)),
-        u32::from(rows.saturating_sub(1).max(1)),
-    );
-    if graphics == Graphics::Blocks {
-        return Size {
-            width: cols,
-            height: rows * 2,
-            scale: 1,
-        };
-    }
-    let (width, height) = (cols * cell.0, rows * cell.1);
-    let scale = (1..)
-        .find(|s| (width / s) * (height / s) <= MAX_PIXELS)
-        .unwrap_or(1);
-    let mut height = (height / scale).max(1);
-    if graphics == Graphics::Sixel && height >= 6 {
-        // Sixel draws whole bands of six rows.
-        height -= height % 6;
-    }
-    Size {
-        width: (width / scale).max(1),
-        height,
-        scale,
-    }
-}
-
-/// The most pixels the engine renders for an image protocol; more costs GPU readback and
-/// terminal bandwidth for a picture that the eye does not see as sharper.
-const MAX_PIXELS: u32 = 100_000;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Size {
-    pub width: u32,
-    pub height: u32,
-    /// Each engine pixel is this many terminal pixels wide and high (Sixel only).
-    pub scale: u32,
+    let (cols, rows) = (cols.max(1), rows.saturating_sub(1).max(1));
+    let protocol = match graphics {
+        Graphics::Blocks => {
+            return Size {
+                width: u32::from(cols),
+                height: u32::from(rows) * 2,
+                scale: 1,
+            };
+        }
+        Graphics::Kitty => Protocol::Kitty,
+        Graphics::Sixel => Protocol::Sixel,
+    };
+    tidewarp_term::fit(protocol, (cols, rows), cell)
 }
 
 #[cfg(test)]
@@ -304,11 +283,11 @@ mod tests {
     }
 
     #[test]
-    fn pixel_images_stay_within_the_budget() {
+    fn pixel_images_leave_the_status_row_and_stay_within_the_budget() {
         let size = image_size(Graphics::Sixel, (120, 36), (10, 20));
         assert_eq!(size.scale, 3);
         assert_eq!((size.width, size.height), (400, 228));
-        assert!(size.width * size.height <= MAX_PIXELS);
+        assert!(size.width * size.height <= tidewarp_term::MAX_PIXELS);
         let small = image_size(Graphics::Kitty, (20, 6), (10, 20));
         assert_eq!((small.width, small.height, small.scale), (200, 100, 1));
     }

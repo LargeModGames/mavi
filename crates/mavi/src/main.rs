@@ -3,11 +3,9 @@
 mod args;
 mod audio;
 mod graphics;
-mod kitty;
 mod presets;
 mod screen;
 mod settings;
-mod sixel;
 mod textures;
 
 use std::io::{self, Write};
@@ -19,6 +17,7 @@ use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifier
 use crossterm::terminal::{self, ClearType};
 use crossterm::{cursor, execute, queue, style};
 use tidewarp::{ComfortMode, Config, Engine, PresetId, Transition};
+use tidewarp_term::{kitty, sixel};
 
 use args::{Args, Parsed};
 use audio::Capture;
@@ -150,6 +149,9 @@ impl Drop for Terminal {
 /// Set when Kitty images are on the screen, so that [`restore`] removes them.
 static KITTY_USED: AtomicBool = AtomicBool::new(false);
 
+/// The id of mavi's Kitty image.
+const KITTY_ID: u32 = 1;
+
 /// How long the terminal has to answer the graphics queries.
 const QUERY_TIMEOUT: Duration = Duration::from_secs(1);
 
@@ -165,7 +167,9 @@ struct Display {
 fn restore() {
     let mut out = io::stdout();
     if KITTY_USED.load(Ordering::Relaxed) {
-        let _ = out.write_all(kitty::DELETE);
+        let mut delete = Vec::new();
+        kitty::delete(KITTY_ID, &mut delete);
+        let _ = out.write_all(&delete);
     }
     let _ = execute!(
         out,
@@ -483,7 +487,7 @@ fn play(
                 std::mem::swap(&mut frame, &mut previous);
             }
             Graphics::Kitty => {
-                kitty::encode(&rgba, rendered.0, rendered.1, cols, status_row, &mut image);
+                kitty::encode(&rgba, rendered, (cols, status_row), KITTY_ID, &mut image);
                 screen::draw_image(out, &image, status_row, usize::from(cols), &status)?;
             }
             Graphics::Sixel => {

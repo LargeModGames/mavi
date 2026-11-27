@@ -817,6 +817,7 @@ dependencies = [
  "crossterm",
  "dirs",
  "tidewarp",
+ "tidewarp-term",
 ]
 
 [[package]]
@@ -1739,6 +1740,12 @@ dependencies = [
  "wgpu",
  "wgslift",
 ]
+
+[[package]]
+name = "tidewarp-term"
+version = "0.2.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "dd364aeabbc2f8689e5fc9900d56b10ab7fff9fe83e6ced04a3bb4a2ae58fbcf"
 
 [[package]]
 name = "tokio"
