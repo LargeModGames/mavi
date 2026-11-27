@@ -88,6 +88,24 @@ pub fn draw(
         bg = Some(cell.bottom);
         cursor = Some((x + 1, y));
     }
+    draw_status(out, frame.rows, cols, status)
+}
+
+/// Draws an encoded Kitty or Sixel image from the top-left corner, and `status` on row
+/// `row`, cut to `cols` characters.
+pub fn draw_image(
+    out: &mut impl Write,
+    image: &[u8],
+    row: u16,
+    cols: usize,
+    status: &str,
+) -> io::Result<()> {
+    queue!(out, MoveTo(0, 0))?;
+    out.write_all(image)?;
+    draw_status(out, row, cols, status)
+}
+
+fn draw_status(out: &mut impl Write, row: u16, cols: usize, status: &str) -> io::Result<()> {
     // A preset file name can hold escape codes; they must not reach the terminal.
     let status: String = status
         .chars()
@@ -95,7 +113,7 @@ pub fn draw(
         .collect();
     queue!(
         out,
-        MoveTo(0, frame.rows),
+        MoveTo(0, row),
         ResetColor,
         Print(format_args!("{status:<cols$.cols$}"))
     )
@@ -197,6 +215,17 @@ mod tests {
         assert_eq!(
             drawn(&frame, Some(&frame), "a\u{1b}[2J"),
             status_line(1, "a [2")
+        );
+    }
+
+    #[test]
+    fn an_image_goes_to_the_corner_and_the_status_below_it() {
+        crossterm::style::force_color_output(true);
+        let mut out = Vec::new();
+        draw_image(&mut out, b"IMG", 5, 3, "status").unwrap();
+        assert_eq!(
+            String::from_utf8(out).unwrap(),
+            format!("\x1b[1;1HIMG{}", status_line(5, "sta"))
         );
     }
 

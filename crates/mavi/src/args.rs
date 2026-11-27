@@ -2,6 +2,8 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::graphics::Graphics;
+
 /// What the user asked for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Parsed {
@@ -23,11 +25,13 @@ pub struct Args {
     pub photosensitive: bool,
     /// More folders with the images that presets sample, besides the preset folder.
     pub textures: Vec<PathBuf>,
+    /// The image protocol; without one, mavi asks the terminal.
+    pub graphics: Option<Graphics>,
 }
 
 /// The `--help` text.
 pub const HELP: &str = "\
-usage: mavi [--photosensitive] [--textures FOLDER]... [preset folder]
+usage: mavi [--photosensitive] [--textures FOLDER]... [--graphics KIND] [preset folder]
 
 mavi plays MilkDrop presets to the music on your computer, in the terminal.
 
@@ -39,6 +43,8 @@ preset folder and in every --textures folder.
 options:
   --photosensitive   start in the photosensitive mode
   --textures FOLDER  also read texture images from this folder
+  --graphics KIND    draw with kitty, sixel or blocks; by default mavi asks the
+                     terminal and takes the best one it supports
   -h, --help         print this help
   -V, --version      print the version
 
@@ -70,6 +76,12 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Parsed, String> {
                     return Err(format!("no such folder: {folder}"));
                 }
                 run.textures.push(PathBuf::from(folder));
+            }
+            "--graphics" => {
+                let kind = args
+                    .next()
+                    .ok_or("--graphics needs kitty, sixel or blocks")?;
+                run.graphics = Some(kind.parse()?);
             }
             option if option.starts_with('-') => return Err(format!("unknown option: {arg}")),
             _ if run.folder.is_some() => {
@@ -113,6 +125,7 @@ mod tests {
                 folder: Some(PathBuf::from(&folder)),
                 photosensitive: true,
                 textures: Vec::new(),
+                graphics: None,
             }))
         );
     }
@@ -129,6 +142,16 @@ mod tests {
             parse_strs(&["--textures"]),
             Err("--textures needs a folder".to_string())
         );
+    }
+
+    #[test]
+    fn graphics_takes_a_known_kind() {
+        let Ok(Parsed::Run(args)) = parse_strs(&["--graphics", "sixel"]) else {
+            panic!("not a run");
+        };
+        assert_eq!(args.graphics, Some(Graphics::Sixel));
+        assert!(parse_strs(&["--graphics", "png"]).is_err());
+        assert!(parse_strs(&["--graphics"]).is_err());
     }
 
     #[test]

@@ -2,13 +2,17 @@
 
 mod args;
 mod audio;
+mod graphics;
+mod kitty;
 mod presets;
 mod screen;
 mod settings;
+mod sixel;
 mod textures;
 
 use std::io::{self, Write};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 
 use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
@@ -18,6 +22,7 @@ use tidewarp::{ComfortMode, Config, Engine, PresetId, Transition};
 
 use args::{Args, Parsed};
 use audio::Capture;
+use graphics::{Graphics, Support};
 use presets::Playlist;
 use screen::Frame;
 use settings::Settings;
@@ -98,7 +103,18 @@ fn run(args: &Args, settings: &mut Settings) -> io::Result<()> {
         restore();
         default_hook(info);
     }));
-    let result = play(&mut out, args, settings, capture);
+    let support = if args.graphics == Some(Graphics::Blocks) {
+        Support::default()
+    } else {
+        graphics::query(&mut out, QUERY_TIMEOUT)?
+    };
+    let mode = args.graphics.unwrap_or_else(|| support.best());
+    KITTY_USED.store(mode == Graphics::Kitty, Ordering::Relaxed);
+    let display = Display {
+        mode,
+        cell: support.cell.unwrap_or(graphics::DEFAULT_CELL),
+    };
+    let result = play(&mut out, args, settings, capture, display);
     let _ = out.flush();
     drop(terminal);
     result
@@ -128,8 +144,24 @@ impl Drop for Terminal {
     }
 }
 
+/// Set when Kitty images are on the screen, so that [`restore`] removes them.
+static KITTY_USED: AtomicBool = AtomicBool::new(false);
+
+/// How long the terminal has to answer the graphics queries.
+const QUERY_TIMEOUT: Duration = Duration::from_secs(1);
+
+#[derive(Debug, Clone, Copy)]
+struct Display {
+    mode: Graphics,
+    /// Pixels per cell, width and height.
+    cell: (u32, u32),
+}
+
 fn restore() {
     let mut out = io::stdout();
+    if KITTY_USED.load(Ordering::Relaxed) {
+        let _ = out.write_all(kitty::DELETE);
+    }
     let _ = execute!(
         out,
         style::ResetColor,
@@ -185,15 +217,6 @@ fn comfort(settings: &Settings) -> ComfortMode {
     } else {
         ComfortMode::Off
     }
-}
-
-/// The image size for a terminal: every column, two pixels per row, and one row left
-/// for the status line.
-fn image_size((cols, rows): (u16, u16)) -> (u32, u32) {
-    (
-        u32::from(cols.max(1)),
-        u32::from(rows.saturating_sub(1).max(1)) * 2,
-    )
 }
 
 const KEYS: &str = "n/p next/prev  space hold  f photosensitive  q quit";
@@ -308,14 +331,16 @@ fn play(
     args: &Args,
     settings: &mut Settings,
     capture: Result<Capture, String>,
+    display: Display,
 ) -> io::Result<()> {
     if !settings.warning_accepted && !accept_warning(out, settings)? {
         return Ok(());
     }
-    let (width, height) = image_size(terminal::size()?);
+    let (mut cols, mut rows) = terminal::size()?;
+    let mut size = graphics::image_size(display.mode, (cols, rows), display.cell);
     let config = Config {
-        width,
-        height,
+        width: size.width,
+        height: size.height,
         comfort: comfort(settings),
         ..Config::default()
     };
@@ -352,15 +377,17 @@ fn play(
     let mut samples = Vec::new();
     let mut rgba = Vec::new();
     let (mut frame, mut previous) = (Frame::default(), Frame::default());
+    let (mut image, mut sixel) = (Vec::new(), sixel::Encoder::default());
     let mut redraw = true;
     let mut frame_seconds = FRAME_TIME.as_secs_f64();
     loop {
         let frame_start = Instant::now();
         while event::poll(Duration::ZERO)? {
             let event = event::read()?;
-            if let Event::Resize(cols, rows) = event {
-                let (w, h) = image_size((cols, rows));
-                player.engine.resize(w, h);
+            if let Event::Resize(new_cols, new_rows) = event {
+                (cols, rows) = (new_cols, new_rows);
+                size = graphics::image_size(display.mode, (cols, rows), display.cell);
+                player.engine.resize(size.width, size.height);
                 redraw = true;
                 queue!(out, terminal::Clear(ClearType::All))?;
                 continue;
@@ -417,7 +444,6 @@ fn play(
             }
             Err(e) => return Err(io::Error::other(e.to_string())),
         }
-        frame.fill(&rgba, w, h);
         let title = format!(
             "{}{}{}",
             player.name,
@@ -429,10 +455,25 @@ fn play(
             },
         );
         let fps = format!("{:.0} fps", 1.0 / frame_seconds.max(1e-3));
-        let status = status_line(w, &title, &source, &fps);
-        screen::draw(out, &frame, (!redraw).then_some(&previous), &status)?;
+        let status = status_line(usize::from(cols), &title, &source, &fps);
+        let status_row = rows.saturating_sub(1);
+        image.clear();
+        match display.mode {
+            Graphics::Blocks => {
+                frame.fill(&rgba, w, h);
+                screen::draw(out, &frame, (!redraw).then_some(&previous), &status)?;
+                std::mem::swap(&mut frame, &mut previous);
+            }
+            Graphics::Kitty => {
+                kitty::encode(&rgba, size.width, size.height, cols, status_row, &mut image);
+                screen::draw_image(out, &image, status_row, usize::from(cols), &status)?;
+            }
+            Graphics::Sixel => {
+                sixel.encode(&rgba, size.width, size.height, size.scale, &mut image);
+                screen::draw_image(out, &image, status_row, usize::from(cols), &status)?;
+            }
+        }
         out.flush()?;
-        std::mem::swap(&mut frame, &mut previous);
         redraw = false;
 
         if let Some(rest) = FRAME_TIME.checked_sub(frame_start.elapsed()) {
@@ -445,12 +486,6 @@ fn play(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_image_fills_the_terminal_above_the_status_line() {
-        assert_eq!(image_size((80, 24)), (80, 46));
-        assert_eq!(image_size((0, 0)), (1, 2));
-    }
 
     #[test]
     fn a_long_title_is_cut_and_the_keys_stay_visible() {
