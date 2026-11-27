@@ -123,6 +123,11 @@ impl Playlist {
         self.current
     }
 
+    /// Goes back to a place that [`Playlist::position`] gave.
+    pub fn set_position(&mut self, position: usize) {
+        self.current = position;
+    }
+
     /// Moves to the next preset, after the last back to the first. With only the
     /// favourites playing, the other presets are passed.
     pub fn next(&mut self) {
@@ -137,14 +142,19 @@ impl Playlist {
     /// Moves to the nearest other preset that `wanted` accepts, forward or `back` and
     /// around the ends; false when there is none.
     fn seek(&mut self, back: bool, wanted: impl Fn(&Playlist, usize) -> bool) -> bool {
-        let len = self.len();
-        let found = (1..len)
-            .map(|distance| (self.current + if back { len - distance } else { distance }) % len)
-            .find(|&index| wanted(self, index));
+        let found = self.nearest(back, wanted);
         if let Some(index) = found {
             self.current = index;
         }
         found.is_some()
+    }
+
+    /// The place that [`Playlist::seek`] moves to.
+    fn nearest(&self, back: bool, wanted: impl Fn(&Playlist, usize) -> bool) -> Option<usize> {
+        let len = self.len();
+        (1..len)
+            .map(|distance| (self.current + if back { len - distance } else { distance }) % len)
+            .find(|&index| wanted(self, index))
     }
 
     /// Whether the preset at `index` plays in the current mode.
@@ -190,6 +200,31 @@ impl Playlist {
         (0..self.len()).filter(|&index| self.shown(index)).count()
     }
 
+    /// Whether the preset at `index` plays in the current mode and has `query` in its
+    /// name.
+    fn matches(&self, index: usize, query: &str) -> bool {
+        self.shown(index) && contains_ignoring_case(&self.entries[index].name(), query)
+    }
+
+    /// The number of presets that a search for `query` finds.
+    pub fn count(&self, query: &str) -> usize {
+        (0..self.len())
+            .filter(|&index| self.matches(index, query))
+            .count()
+    }
+
+    /// The name of the preset that [`Playlist::find`] moves to.
+    pub fn next_match(&self, query: &str) -> Option<String> {
+        self.nearest(false, |playlist, index| playlist.matches(index, query))
+            .map(|index| self.entries[index].name())
+    }
+
+    /// Moves to the next preset after the current one that a search for `query` finds,
+    /// after the last back to the first; false when there is no other one.
+    pub fn find(&mut self, query: &str) -> bool {
+        self.seek(false, |playlist, index| playlist.matches(index, query))
+    }
+
     /// Switches between all presets and the favourites only, and moves to a favourite
     /// when the current preset is none; false when there is no favourite to play.
     pub fn toggle_favourites_only(&mut self) -> bool {
@@ -233,6 +268,11 @@ impl Playlist {
     pub fn len(&self) -> usize {
         self.entries.len()
     }
+}
+
+/// Whether `name` has `query` in it, in any case. Every name has the empty query.
+fn contains_ignoring_case(name: &str, query: &str) -> bool {
+    name.to_lowercase().contains(&query.to_lowercase())
 }
 
 /// The shader presets first when `gpu`, so the first preset is the best one.
@@ -573,5 +613,49 @@ mod tests {
         assert!(playlist.hide());
         assert!(!playlist.favourites_only());
         assert_eq!(playing(&playlist), "b");
+    }
+
+    #[test]
+    fn a_search_finds_a_part_of_the_name_in_any_case() {
+        assert!(contains_ignoring_case("Geiss - Cosmic Dust 2", "COSMIC d"));
+        assert!(contains_ignoring_case("Geiss - Cosmic Dust 2", ""));
+        assert!(!contains_ignoring_case("Geiss - Cosmic Dust 2", "dusty"));
+        let playlist = listed(&["Geiss - Swirl", "Rovastar - Fractopia", "geiss - Bipolar"]);
+        assert_eq!(playlist.count("GEISS"), 2);
+        assert_eq!(playlist.count("fract"), 1);
+        assert_eq!(playlist.count("zylot"), 0);
+        assert_eq!(playlist.count(""), 3);
+    }
+
+    #[test]
+    fn find_moves_to_the_next_match_after_the_current_preset_and_wraps() {
+        let mut playlist = listed(&["swirl 1", "tide", "swirl 2", "ember", "swirl 3"]);
+        playlist.next();
+        assert_eq!(playlist.next_match("SWIRL").as_deref(), Some("swirl 2"));
+        assert!(playlist.find("SWIRL"));
+        assert_eq!(playing(&playlist), "swirl 2");
+        assert!(playlist.find("SWIRL"));
+        assert_eq!(playing(&playlist), "swirl 3");
+        assert!(playlist.find("SWIRL"));
+        assert_eq!(playing(&playlist), "swirl 1");
+    }
+
+    #[test]
+    fn find_stays_when_no_other_preset_matches() {
+        let mut playlist = listed(&["swirl", "tide", "ember"]);
+        assert_eq!(playlist.next_match("swirl"), None);
+        assert!(!playlist.find("swirl"));
+        assert!(!playlist.find("lasers"));
+        assert_eq!(playing(&playlist), "swirl");
+    }
+
+    #[test]
+    fn a_search_in_the_favourites_passes_the_other_presets() {
+        let mut playlist = listed(&["swirl 1", "swirl 2", "swirl 3"])
+            .with_marks(keys(&["swirl 1.milk", "swirl 3.milk"]), keys(&[]));
+        playlist.toggle_favourites_only();
+        assert_eq!(playlist.count("swirl"), 2);
+        assert!(playlist.find("swirl"));
+        assert_eq!(playing(&playlist), "swirl 3");
     }
 }

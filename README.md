@@ -52,6 +52,7 @@ there.
 | `n`, `→` | next preset |
 | `p`, `←` | previous preset |
 | `space` | hold the preset (no change every 30 seconds) |
+| `/` | search the preset names: type a part of a name, `Enter` blends to the next match, `Esc` closes the search |
 | `*` | mark the preset as a favourite, or remove the mark |
 | `F` | all presets or the favourites only |
 | `x` | hide the preset: it never plays again |
@@ -93,8 +94,7 @@ licence that permits redistribution. Download a pack and point mavi at its folde
 
 ## Status
 
-Early development. Planned next: preset search and favourite presets, and MilkDrop 3
-double presets (`.milk2`).
+Early development. Planned next: MilkDrop 3 double presets (`.milk2`).
 
 ## License
 

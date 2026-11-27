@@ -197,6 +197,58 @@ fn quits(key: &KeyEvent) -> bool {
         || (key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL))
 }
 
+/// What a key asks for while presets play.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Command {
+    Quit,
+    Next,
+    Previous,
+    Hold,
+    Favourite,
+    FavouritesOnly,
+    Hide,
+    Photosensitive,
+    OpenSearch,
+    /// Adds a character to the search.
+    Type(char),
+    /// Removes the last character of the search.
+    Erase,
+    /// Goes to the next preset that the search finds.
+    Find,
+    CloseSearch,
+}
+
+/// The command for a key. While the search line is open, the keys go to it and only
+/// Ctrl+C quits.
+fn command(key: &KeyEvent, searching: bool) -> Option<Command> {
+    if searching {
+        return match key.code {
+            KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                Some(Command::Quit)
+            }
+            KeyCode::Char(typed) => Some(Command::Type(typed)),
+            KeyCode::Backspace => Some(Command::Erase),
+            KeyCode::Enter => Some(Command::Find),
+            KeyCode::Esc => Some(Command::CloseSearch),
+            _ => None,
+        };
+    }
+    if quits(key) {
+        return Some(Command::Quit);
+    }
+    match key.code {
+        KeyCode::Char('n') | KeyCode::Right => Some(Command::Next),
+        KeyCode::Char('p') | KeyCode::Left => Some(Command::Previous),
+        KeyCode::Char(' ') => Some(Command::Hold),
+        KeyCode::Char('*') => Some(Command::Favourite),
+        KeyCode::Char('F') => Some(Command::FavouritesOnly),
+        KeyCode::Char('x') => Some(Command::Hide),
+        KeyCode::Char('f') => Some(Command::Photosensitive),
+        KeyCode::Char('/') => Some(Command::OpenSearch),
+        _ => None,
+    }
+}
+
 /// Shows the photosensitivity warning until the user answers; false when they quit.
 fn accept_warning(out: &mut impl Write, settings: &mut Settings) -> io::Result<bool> {
     queue!(out, terminal::Clear(ClearType::All))?;
@@ -232,8 +284,9 @@ fn comfort(settings: &Settings) -> ComfortMode {
 }
 
 const KEYS: &str =
-    "n/p next/prev  space hold  * fav  F favs only  x hide  f photosensitive  q quit";
-const KEYS_SHORT: &str = "n p space * F x f q";
+    "n/p next/prev  space hold  / search  * fav  F favs only  x hide  f photosensitive  q quit";
+const KEYS_SHORT: &str = "n p space / * F x f q";
+const SEARCH_KEYS: &str = "enter next match  esc close";
 
 /// `count` with the word for one or for many.
 fn counted(count: usize, one: &str, many: &str) -> String {
@@ -279,17 +332,61 @@ fn status_line(width: usize, title: &str, source: &str, fps: &str) -> String {
         format!(" {title}  |  {fps}"),
         format!(" {title}"),
     ];
-    let mut left = candidates
+    let left = candidates
         .iter()
         .find(|c| c.chars().count() <= room)
-        .cloned()
-        .unwrap_or_else(|| {
-            let cut: String = candidates[2].chars().take(room.saturating_sub(1)).collect();
-            format!("{cut}\u{2026}")
-        });
+        .unwrap_or(&candidates[2]);
+    row(width, left, keys)
+}
+
+/// A row of `width` columns with `keys` on the right; a `left` that is too long is cut.
+fn row(width: usize, left: &str, keys: &str) -> String {
+    let room = width.saturating_sub(keys.chars().count() + 3);
+    let mut left = if left.chars().count() <= room {
+        left.to_string()
+    } else {
+        let cut: String = left.chars().take(room.saturating_sub(1)).collect();
+        format!("{cut}\u{2026}")
+    };
     let gap = width.saturating_sub(left.chars().count() + keys.chars().count() + 1);
     left.extend(std::iter::repeat_n(' ', gap));
     format!("{left}{keys} ")
+}
+
+/// The open search line.
+#[derive(Debug, Default)]
+struct Search {
+    query: String,
+    matches: usize,
+    /// The preset that Enter blends to.
+    next: Option<String>,
+}
+
+impl Search {
+    /// Searches again, after the query or the playlist changed.
+    fn refresh(&mut self, playlist: &Playlist) {
+        self.matches = playlist.count(&self.query);
+        self.next = playlist.next_match(&self.query);
+    }
+}
+
+/// The status line while the search is open: the query, then `note` or what the
+/// search finds.
+fn search_line(width: usize, search: &Search, favourites_only: bool, note: Option<&str>) -> String {
+    let scope = if favourites_only {
+        " in favourites"
+    } else {
+        ""
+    };
+    let count = counted(search.matches, "match", "matches");
+    let found = match (note, search.matches, &search.next) {
+        (Some(note), _, _) => note.to_string(),
+        (None, 0, _) => format!("no match{scope}"),
+        (None, _, Some(next)) => format!("{count}{scope}  next: {next}"),
+        (None, _, None) => format!("{count}{scope}, playing now"),
+    };
+    let left = format!(" /{}_  {found}", search.query);
+    row(width, &left, SEARCH_KEYS)
 }
 
 /// The engine and the preset it plays.
@@ -305,9 +402,9 @@ struct Player {
 }
 
 impl Player {
-    /// Starts the playlist's current preset, or the first one after it in `direction`
-    /// that loads, until the list is around.
-    fn show(&mut self, direction: isize, transition: Transition) {
+    /// Starts the playlist's current preset, or the first one that loads after `advance`
+    /// moves on, until the list is around; false when none loads.
+    fn try_show(&mut self, advance: impl Fn(&mut Playlist), transition: Transition) -> bool {
         let first = self.playlist.position();
         for _ in 0..self.playlist.len().max(1) {
             let entry = self.playlist.current().clone();
@@ -320,21 +417,43 @@ impl Player {
                     }
                     self.name = entry.name();
                     self.switched = Instant::now();
-                    return;
+                    return true;
                 }
                 let _ = self.engine.unload_preset(id);
             }
-            if direction < 0 {
-                self.playlist.previous();
-            } else {
-                self.playlist.next();
-            }
+            advance(&mut self.playlist);
             if self.playlist.position() == first {
                 break;
             }
         }
-        self.name = "no preset loads".to_string();
-        self.switched = Instant::now();
+        false
+    }
+
+    /// Starts the playlist's current preset, or the first one after it in `direction`
+    /// that loads.
+    fn show(&mut self, direction: isize, transition: Transition) {
+        let advance = if direction < 0 {
+            Playlist::previous
+        } else {
+            Playlist::next
+        };
+        if !self.try_show(advance, transition) {
+            self.name = "no preset loads".to_string();
+            self.switched = Instant::now();
+        }
+    }
+
+    /// Blends to the next preset that a search for `query` finds and that loads; the
+    /// current preset stays when there is none.
+    fn find(&mut self, query: &str) {
+        let before = self.playlist.position();
+        let again = |playlist: &mut Playlist| {
+            playlist.find(query);
+        };
+        if self.playlist.find(query) && !self.try_show(again, Transition::Blend(BLEND_SECONDS)) {
+            self.playlist.set_position(before);
+            self.say("no match loads".to_string());
+        }
     }
 
     /// Switches to a loaded preset with the textures it samples. The engine keeps them
@@ -475,6 +594,7 @@ fn play(
 
     let started = Instant::now();
     let mut hold = false;
+    let mut search: Option<Search> = None;
     let mut samples = Vec::new();
     let mut rgba = Vec::new();
     let (mut frame, mut previous) = (Frame::default(), Frame::default());
@@ -488,21 +608,46 @@ fn play(
             let Some(key) = pressed(&event) else {
                 continue;
             };
-            if quits(key) {
-                return Ok(());
+            if search.is_some() {
+                player.message = None;
             }
-            match key.code {
-                KeyCode::Char('n') | KeyCode::Right => player.step(1),
-                KeyCode::Char('p') | KeyCode::Left => player.step(-1),
-                KeyCode::Char(' ') => hold = !hold,
-                KeyCode::Char('*') => player.toggle_favourite(),
-                KeyCode::Char('F') => player.toggle_favourites_only(),
-                KeyCode::Char('x') => player.hide(),
-                KeyCode::Char('f') => {
+            match command(key, search.is_some()) {
+                Some(Command::Quit) => return Ok(()),
+                Some(Command::Next) => player.step(1),
+                Some(Command::Previous) => player.step(-1),
+                Some(Command::Hold) => hold = !hold,
+                Some(Command::Favourite) => player.toggle_favourite(),
+                Some(Command::FavouritesOnly) => player.toggle_favourites_only(),
+                Some(Command::Hide) => player.hide(),
+                Some(Command::Photosensitive) => {
                     settings.photosensitive = !settings.photosensitive;
                     player.engine.set_comfort(comfort(settings));
                 }
-                _ => {}
+                Some(Command::OpenSearch) => {
+                    player.message = None;
+                    search = Some(Search::default());
+                }
+                Some(Command::Type(typed)) => {
+                    if let Some(search) = &mut search {
+                        search.query.push(typed);
+                    }
+                }
+                // Backspace on an empty search closes it.
+                Some(Command::Erase) => {
+                    if search.as_mut().is_some_and(|s| s.query.pop().is_none()) {
+                        search = None;
+                    }
+                }
+                Some(Command::Find) => {
+                    if let Some(search) = &search {
+                        player.find(&search.query);
+                    }
+                }
+                Some(Command::CloseSearch) => search = None,
+                None => {}
+            }
+            if let Some(search) = &mut search {
+                search.refresh(&player.playlist);
             }
         }
         // Read every frame: a resize before the event reader started sends no event, and a
@@ -522,6 +667,9 @@ fn play(
         }
         if !hold && player.switched.elapsed().as_secs_f64() > SECONDS_PER_PRESET {
             player.step(1);
+            if let Some(search) = &mut search {
+                search.refresh(&player.playlist);
+            }
         }
         if audio_checked.elapsed() >= AUDIO_CHECK {
             audio_checked = Instant::now();
@@ -555,20 +703,29 @@ fn play(
             }
             Err(e) => return Err(io::Error::other(e.to_string())),
         }
-        let title = player.message().map_or_else(
-            || {
-                title(
-                    &player.name,
-                    player.playlist.is_favourite(),
-                    player.playlist.favourites_only(),
-                    hold,
-                    settings.photosensitive,
-                )
-            },
-            str::to_string,
-        );
-        let fps = format!("{:.0} fps", 1.0 / frame_seconds.max(1e-3));
-        let status = status_line(usize::from(cols), &title, &source, &fps);
+        let status = if let Some(search) = &search {
+            search_line(
+                usize::from(cols),
+                search,
+                player.playlist.favourites_only(),
+                player.message(),
+            )
+        } else {
+            let title = player.message().map_or_else(
+                || {
+                    title(
+                        &player.name,
+                        player.playlist.is_favourite(),
+                        player.playlist.favourites_only(),
+                        hold,
+                        settings.photosensitive,
+                    )
+                },
+                str::to_string,
+            );
+            let fps = format!("{:.0} fps", 1.0 / frame_seconds.max(1e-3));
+            status_line(usize::from(cols), &title, &source, &fps)
+        };
         let status_row = rows.saturating_sub(1);
         image.clear();
         // The terminal shows the frame when it is complete, so a Kitty image that is
@@ -652,6 +809,93 @@ mod tests {
     fn a_count_takes_the_word_for_one_or_for_many() {
         assert_eq!(counted(1, "favourite", "favourites"), "1 favourite");
         assert_eq!(counted(14, "favourite", "favourites"), "14 favourites");
+    }
+
+    fn press(code: KeyCode) -> KeyEvent {
+        KeyEvent::new(code, KeyModifiers::NONE)
+    }
+
+    #[test]
+    fn keys_typed_into_the_search_do_not_reach_the_player() {
+        for typed in "npqfFx*/ ".chars() {
+            let key = press(KeyCode::Char(typed));
+            assert_eq!(command(&key, true), Some(Command::Type(typed)));
+        }
+        assert_eq!(command(&press(KeyCode::Right), true), None);
+    }
+
+    #[test]
+    fn the_search_takes_enter_backspace_and_esc_and_ctrl_c_still_quits() {
+        assert_eq!(command(&press(KeyCode::Enter), true), Some(Command::Find));
+        assert_eq!(
+            command(&press(KeyCode::Backspace), true),
+            Some(Command::Erase)
+        );
+        assert_eq!(
+            command(&press(KeyCode::Esc), true),
+            Some(Command::CloseSearch)
+        );
+        let ctrl_c = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
+        assert_eq!(command(&ctrl_c, true), Some(Command::Quit));
+    }
+
+    #[test]
+    fn without_the_search_the_keys_drive_the_player() {
+        for (code, wanted) in [
+            (KeyCode::Char('n'), Command::Next),
+            (KeyCode::Right, Command::Next),
+            (KeyCode::Char('p'), Command::Previous),
+            (KeyCode::Left, Command::Previous),
+            (KeyCode::Char(' '), Command::Hold),
+            (KeyCode::Char('*'), Command::Favourite),
+            (KeyCode::Char('F'), Command::FavouritesOnly),
+            (KeyCode::Char('x'), Command::Hide),
+            (KeyCode::Char('f'), Command::Photosensitive),
+            (KeyCode::Char('/'), Command::OpenSearch),
+            (KeyCode::Char('q'), Command::Quit),
+            (KeyCode::Esc, Command::Quit),
+        ] {
+            assert_eq!(command(&press(code), false), Some(wanted));
+        }
+        assert_eq!(command(&press(KeyCode::Enter), false), None);
+    }
+
+    fn search(query: &str, matches: usize, next: Option<&str>) -> Search {
+        Search {
+            query: query.to_string(),
+            matches,
+            next: next.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn the_search_line_shows_the_query_the_count_and_the_next_match() {
+        let found = search("gei", 3, Some("Geiss - Swirl"));
+        let line = search_line(100, &found, false, None);
+        assert!(
+            line.starts_with(" /gei_  3 matches  next: Geiss - Swirl"),
+            "{line}"
+        );
+        assert!(line.ends_with(&format!("{SEARCH_KEYS} ")), "{line}");
+        assert_eq!(line.chars().count(), 100);
+    }
+
+    #[test]
+    fn the_search_line_says_when_nothing_or_only_the_current_preset_matches() {
+        let none = search_line(100, &search("zz", 0, None), true, None);
+        assert!(none.starts_with(" /zz_  no match in favourites "), "{none}");
+        let only = search_line(100, &search("swirl", 1, None), false, None);
+        assert!(
+            only.starts_with(" /swirl_  1 match, playing now "),
+            "{only}"
+        );
+    }
+
+    #[test]
+    fn a_note_takes_the_place_of_the_search_result() {
+        let found = search("gei", 3, Some("Geiss - Swirl"));
+        let line = search_line(100, &found, false, Some("no match loads"));
+        assert!(line.starts_with(" /gei_  no match loads "), "{line}");
     }
 
     #[test]

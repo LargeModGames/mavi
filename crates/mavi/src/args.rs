@@ -52,6 +52,8 @@ keys:
   n, Right           next preset
   p, Left            previous preset
   space              hold the preset
+  /                  search the preset names: Enter goes to the next match,
+                     Esc closes the search
   *                  mark the preset as a favourite, or remove the mark
   F                  all presets or the favourites only
   x                  hide the preset: it never plays again
@@ -199,6 +201,7 @@ mod tests {
             "--help",
             "--version",
             "space",
+            "search the preset names",
             "favourites only",
             "hidden.txt",
             "Esc",
