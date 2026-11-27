@@ -148,9 +148,14 @@ pub fn image_size(graphics: Graphics, (cols, rows): (u16, u16), cell: (u32, u32)
     let scale = (1..)
         .find(|s| (width / s) * (height / s) <= MAX_PIXELS)
         .unwrap_or(1);
+    let mut height = (height / scale).max(1);
+    if graphics == Graphics::Sixel && height >= 6 {
+        // Sixel draws whole bands of six rows.
+        height -= height % 6;
+    }
     Size {
         width: (width / scale).max(1),
-        height: (height / scale).max(1),
+        height,
         scale,
     }
 }
@@ -239,7 +244,7 @@ mod tests {
     fn pixel_images_stay_within_the_budget() {
         let size = image_size(Graphics::Sixel, (120, 36), (10, 20));
         assert_eq!(size.scale, 3);
-        assert_eq!((size.width, size.height), (400, 233));
+        assert_eq!((size.width, size.height), (400, 228));
         assert!(size.width * size.height <= MAX_PIXELS);
         let small = image_size(Graphics::Kitty, (20, 6), (10, 20));
         assert_eq!((small.width, small.height, small.scale), (200, 100, 1));

@@ -8,7 +8,10 @@ use std::io::Write;
 const LEVELS: [u32; 3] = [6, 7, 6];
 const COLORS: usize = 252;
 
-const BAYER: [[u8; 4]; 4] = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]];
+/// A horizontal dither: 16 thresholds in bit-reversed order, each row shifted by the same
+/// order. Every row has the same average, so rows drawn several pixels tall show no
+/// stripes.
+const DITHER: [u8; 16] = [0, 8, 4, 12, 2, 10, 6, 14, 1, 9, 5, 13, 3, 11, 7, 15];
 
 /// Reuses its buffers from frame to frame.
 #[derive(Debug, Default)]
@@ -20,8 +23,12 @@ pub struct Encoder {
 
 impl Encoder {
     /// Appends an RGBA image of `width` by `height` pixels, each pixel drawn as `scale` by
-    /// `scale` terminal pixels. The height is cut to whole bands of six pixels, so the
-    /// image never reaches past the area it was sized for.
+    /// `scale` terminal pixels. The height is cut to whole bands of six rows, so the image
+    /// never reaches past the area it was sized for.
+    ///
+    /// Each Sixel pixel is `scale` terminal pixels tall through the pixel aspect ratio, so
+    /// the terminal decodes one row per image row. The columns are terminal pixels, so the
+    /// dither stays fine across.
     pub fn encode(&mut self, rgba: &[u8], width: u32, height: u32, scale: u32, out: &mut Vec<u8>) {
         let (width, height) = (width as usize, height as usize);
         let scale = scale.max(1) as usize;
@@ -29,27 +36,28 @@ impl Encoder {
             self.levels = dither_levels();
         }
         let out_width = width * scale;
-        let out_height = (height * scale).max(6) / 6 * 6;
-        let _ = write!(out, "\x1bPq\"1;1;{out_width};{out_height}");
+        let rows = if height >= 6 { height / 6 * 6 } else { height };
+        let _ = write!(out, "\x1bPq\"{scale};1;{out_width};{rows}");
         for (i, [r, g, b]) in palette().enumerate() {
             let _ = write!(out, "#{i};2;{r};{g};{b}");
         }
         self.bits.resize(COLORS * out_width, 0);
         let mut used = Vec::with_capacity(COLORS);
-        for band in 0..out_height / 6 {
-            for (bit, y) in (band * 6..band * 6 + 6).enumerate() {
-                let row = (y / scale).min(height.saturating_sub(1)) * width;
-                // Dithered per terminal pixel, so the pattern stays fine when scaled.
-                let bayer = &BAYER[y & 3];
+        let mut seen = [false; COLORS];
+        for band in 0..rows.div_ceil(6) {
+            for (bit, y) in (band * 6..(band * 6 + 6).min(rows)).enumerate() {
+                let row = y * width;
+                let shift = usize::from(DITHER[y & 15]);
                 for x in 0..out_width {
                     let i = (row + x / scale) * 4;
-                    let [r, g, b] = &self.levels[usize::from(bayer[x & 3])];
+                    let [r, g, b] = &self.levels[usize::from(DITHER[(x + shift) & 15])];
                     let color = (usize::from(r[usize::from(rgba[i])]) * 7
                         + usize::from(g[usize::from(rgba[i + 1])]))
                         * 6
                         + usize::from(b[usize::from(rgba[i + 2])]);
                     let cell = &mut self.bits[color * out_width + x];
-                    if *cell == 0 && !used.contains(&color) {
+                    if !seen[color] {
+                        seen[color] = true;
                         used.push(color);
                     }
                     *cell |= 1 << bit;
@@ -72,6 +80,9 @@ impl Encoder {
                     write_run(out, run);
                 }
                 out.push(b'$');
+            }
+            for &color in &used {
+                seen[color] = false;
             }
             used.clear();
             out.push(b'-');
@@ -156,11 +167,22 @@ mod tests {
     }
 
     #[test]
-    fn scaled_pixels_repeat_and_long_runs_are_counted() {
+    fn scaled_pixels_repeat_across_and_grow_down_through_the_aspect_ratio() {
         let rgba = [255u8; 2 * 3 * 4];
         let text = sixel(&rgba, 2, 3, 2);
-        assert!(text.starts_with("\x1bPq\"1;1;4;6"), "{text}");
-        assert_eq!(body(&text), "#251!4~$-\x1b\\");
+        // Three rows of two pixels each: the bits of rows 0 to 2 (63 + 7 = 'F').
+        assert!(text.starts_with("\x1bPq\"2;1;4;3"), "{text}");
+        assert_eq!(body(&text), "#251!4F$-\x1b\\");
+    }
+
+    #[test]
+    fn neighbouring_rows_have_the_same_dither_average() {
+        let average = |y: usize| -> usize {
+            (0..16)
+                .map(|x| usize::from(DITHER[(x + usize::from(DITHER[y & 15])) & 15]))
+                .sum()
+        };
+        assert!((0..8).all(|y| average(y) == average(0)));
     }
 
     #[test]
