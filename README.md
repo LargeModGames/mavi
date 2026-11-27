@@ -28,7 +28,13 @@ On Linux, the build needs the ALSA and PipeWire headers and clang, for example
 mavi                      # tidewarp's built-in presets
 mavi path/to/presets      # every .milk file in a folder, in a shuffled order
 mavi --photosensitive     # start in the photosensitive mode
+mavi presets --textures path/to/textures   # also read texture images from a folder
 ```
+
+Presets that sample images by name (`sampler_clouds`, `sampler_rand00`) get them from
+the `.jpg`, `.png` and `.tga` files in the preset folder and in every `--textures`
+folder. Folders whose name starts with `_` are skipped, as packs keep broken presets
+there.
 
 | Key | Action |
 |---|---|
@@ -52,16 +58,19 @@ Without a GPU, mavi plays the presets that need no shaders on the CPU.
 mavi ships only tidewarp's few built-in presets, because almost no preset pack has a
 licence that permits redistribution. Download a pack and point mavi at its folder:
 
+- [Ryan Geiss's favorites](https://www.geisswerks.com/milkdrop/): the favorite presets
+  of MilkDrop's author, about 1,300 of them, with the textures they need. Start here:
+  extract the zip and run `mavi` on its folder.
 - [Cream of the Crop](https://github.com/projectM-visualizer/presets-cream-of-the-crop):
   Jason Fletcher's selection of the best released MilkDrop presets, about 9,800 of them,
-  sorted into folders by style. Start here.
+  sorted into folders by style.
 - [projectM classic](https://github.com/projectM-visualizer/presets-projectm-classic)
   (about 4,200 presets), the
   [original MilkDrop pack](https://github.com/projectM-visualizer/presets-milkdrop-original)
   and [En D's presets](https://github.com/projectM-visualizer/presets-en-d).
 - [The MilkDrop texture pack](https://github.com/projectM-visualizer/presets-milkdrop-texture-pack):
-  textures that many presets sample. mavi does not load textures yet, so such presets
-  draw a grey surface where the texture would be.
+  textures that many presets sample. Give its folder with `--textures`; a texture that
+  no folder has shows as a grey surface.
 
 ## Status
 
