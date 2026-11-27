@@ -4,8 +4,9 @@
 terminal.
 
 mavi listens to the sound your computer plays and renders MilkDrop-format (`.milk`)
-presets, including MilkDrop 2 presets with pixel shaders, as color blocks in a
-truecolor terminal. It runs on the GPU through
+presets, including MilkDrop 2 presets with pixel shaders, in your terminal: as real
+pixels where the terminal has the Kitty or Sixel image protocol, and as color blocks
+in any other truecolor terminal. It runs on the GPU through
 [tidewarp](https://github.com/LargeModGames/tidewarp).
 
 > **Photosensitivity warning.** MilkDrop presets may contain flashing lights and fast
@@ -29,7 +30,17 @@ mavi                      # tidewarp's built-in presets
 mavi path/to/presets      # every .milk file in a folder, in a shuffled order
 mavi --photosensitive     # start in the photosensitive mode
 mavi presets --textures path/to/textures   # also read texture images from a folder
+mavi --graphics blocks    # draw with color blocks, also where an image protocol works
 ```
+
+At start, mavi asks the terminal which image protocol it has and takes the best one:
+
+- Kitty (kitty, Ghostty, WezTerm): the terminal scales the image to the window.
+- Sixel (Windows Terminal 1.22 and later, foot, xterm with Sixel, Konsole): 252 fixed
+  colors with ordered dithering.
+- Color blocks (`▀`): two pixels per character, in any truecolor terminal.
+
+`--graphics kitty`, `--graphics sixel` or `--graphics blocks` chooses one yourself.
 
 Presets that sample images by name (`sampler_clouds`, `sampler_rand00`) get them from
 the `.jpg`, `.png` and `.tga` files in the preset folder and in every `--textures`
@@ -74,8 +85,8 @@ licence that permits redistribution. Download a pack and point mavi at its folde
 
 ## Status
 
-Early development. Planned next: favourite presets, MilkDrop 3 double presets
-(`.milk2`), and full-resolution output in terminals with an image protocol.
+Early development. Planned next: preset search and favourite presets, and MilkDrop 3
+double presets (`.milk2`).
 
 ## License
 
