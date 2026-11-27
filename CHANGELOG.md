@@ -5,3 +5,17 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project us
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+
+### Added
+
+- The player: MilkDrop presets from a folder (searched recursively, shuffled) or
+  tidewarp's built-in presets, drawn as truecolor half blocks that redraw only the
+  cells that change, with a status line.
+- System audio capture: WASAPI loopback on Windows, the default output through
+  PipeWire (or an ALSA monitor) on Linux, and the default input on macOS.
+- Keys for the next and the previous preset, hold, the photosensitive mode and quit;
+  a new preset blends in every 30 seconds.
+- A photosensitivity warning on first start and a photosensitive mode, remembered in
+  a settings file in the config folder.
+- On the GPU through tidewarp, with a fall back to the CPU when no GPU opens or the
+  GPU fails.
