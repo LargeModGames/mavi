@@ -16,6 +16,9 @@ pub enum Entry {
 
 static FALLBACK: Entry = Entry::Builtin(&ALL[0]);
 
+/// Real presets are a few kilobytes; a larger `.milk` file is not read.
+const MAX_PRESET_BYTES: u64 = 1 << 20;
+
 impl Entry {
     /// The name for the status line.
     pub fn name(&self) -> String {
@@ -27,13 +30,19 @@ impl Entry {
         }
     }
 
-    /// The preset text, or `None` when the file cannot be read.
+    /// The preset text, or `None` when the file cannot be read or is larger than
+    /// [`MAX_PRESET_BYTES`].
     pub fn text(&self) -> Option<String> {
         match self {
             Entry::Builtin(preset) => Some(preset.text.to_string()),
-            Entry::File(path) => std::fs::read(path)
-                .ok()
-                .map(|bytes| String::from_utf8_lossy(&bytes).into_owned()),
+            Entry::File(path) => {
+                let size = std::fs::metadata(path).ok()?.len();
+                if size > MAX_PRESET_BYTES {
+                    return None;
+                }
+                let bytes = std::fs::read(path).ok()?;
+                Some(String::from_utf8_lossy(&bytes).into_owned())
+            }
         }
     }
 }
@@ -247,6 +256,14 @@ mod tests {
     #[test]
     fn an_unreadable_file_has_no_text() {
         let entry = Entry::File(std::env::temp_dir().join("mavi-no-such-preset-7f3a.milk"));
+        assert_eq!(entry.text(), None);
+    }
+
+    #[test]
+    fn a_file_larger_than_a_preset_can_be_has_no_text() {
+        let scratch = Scratch::new("large");
+        let big = "x".repeat(MAX_PRESET_BYTES as usize + 1);
+        let entry = Entry::File(scratch.file("big.milk", &big));
         assert_eq!(entry.text(), None);
     }
 
