@@ -36,8 +36,8 @@ mavi --graphics blocks    # draw with color blocks, also where an image protocol
 At start, mavi asks the terminal which image protocol it has and takes the best one:
 
 - Kitty (kitty, Ghostty, WezTerm): the terminal scales the image to the window.
-- Sixel (Windows Terminal 1.22 and later, foot, xterm with Sixel, Konsole): 252 fixed
-  colors with ordered dithering.
+- Sixel (Windows Terminal 1.22 and later, foot, xterm with Sixel, Konsole): up to 256
+  colors, chosen again for each frame.
 - Color blocks (`▀`): two pixels per character, in any truecolor terminal.
 
 `--graphics kitty`, `--graphics sixel` or `--graphics blocks` chooses one yourself.
