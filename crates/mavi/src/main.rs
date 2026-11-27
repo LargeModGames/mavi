@@ -1,5 +1,347 @@
 //! mavi: MilkDrop presets for any music, drawn in the terminal.
 
+mod args;
+mod audio;
+mod presets;
+mod screen;
+mod settings;
+
+use std::io::{self, Write};
+use std::time::{Duration, Instant, SystemTime};
+
+use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use crossterm::terminal::{self, ClearType};
+use crossterm::{cursor, execute, queue, style};
+use tidewarp::{ComfortMode, Config, Engine, PresetId, Transition};
+
+use args::{Args, Parsed};
+use audio::Capture;
+use presets::Playlist;
+use screen::Frame;
+use settings::Settings;
+
+/// Seconds before the next preset blends in, unless the preset is held.
+const SECONDS_PER_PRESET: f64 = 30.0;
+const BLEND_SECONDS: f64 = 3.0;
+const FRAME_TIME: Duration = Duration::from_micros(16_667);
+
+const WARNING: &str = "\
+mavi plays MilkDrop presets, which may contain flashing lights, fast motion
+and patterns.
+
+Some people can have a seizure or feel unwell when they see flashing lights
+or patterns, also with no history of epilepsy. If you or anyone in your
+family has epilepsy, ask a doctor before you use mavi. Stop at once if you
+feel dizzy or sick, or have changes in vision or muscle twitches.
+
+The photosensitive mode slows down brightness changes, dims bright peaks and
+blends presets slowly. It lowers the risk, but it does not remove it.
+
+  Enter   continue
+  p       continue in the photosensitive mode
+  q       quit";
+
 fn main() {
-    println!("mavi {}: not playable yet", env!("CARGO_PKG_VERSION"));
+    let args = match args::parse(std::env::args().skip(1)) {
+        Ok(Parsed::Run(args)) => args,
+        Ok(Parsed::Help) => {
+            print!("{}", args::HELP);
+            return;
+        }
+        Ok(Parsed::Version) => {
+            println!("mavi {}", env!("CARGO_PKG_VERSION"));
+            return;
+        }
+        Err(message) => {
+            eprintln!("mavi: {message}\n\n{}", args::HELP);
+            std::process::exit(2);
+        }
+    };
+    let mut settings = Settings::load();
+    if args.photosensitive {
+        settings.photosensitive = true;
+    }
+    let result = run(&args, &mut settings);
+    if let Err(e) = settings.save() {
+        eprintln!("mavi: cannot save the settings: {e}");
+    }
+    if let Err(e) = result {
+        eprintln!("mavi: {e}");
+        std::process::exit(1);
+    }
+}
+
+fn run(args: &Args, settings: &mut Settings) -> io::Result<()> {
+    let mut out = io::stdout();
+    terminal::enable_raw_mode()?;
+    execute!(out, terminal::EnterAlternateScreen, cursor::Hide)?;
+    let default_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        restore();
+        default_hook(info);
+    }));
+    let result = play(&mut out, args, settings);
+    restore();
+    result
+}
+
+fn restore() {
+    let mut out = io::stdout();
+    let _ = execute!(
+        out,
+        style::ResetColor,
+        cursor::Show,
+        terminal::LeaveAlternateScreen
+    );
+    let _ = terminal::disable_raw_mode();
+}
+
+/// A key press, or `None` for key releases and other events.
+fn pressed(event: &Event) -> Option<&KeyEvent> {
+    match event {
+        Event::Key(key) if key.kind == KeyEventKind::Press => Some(key),
+        _ => None,
+    }
+}
+
+fn quits(key: &KeyEvent) -> bool {
+    matches!(key.code, KeyCode::Char('q') | KeyCode::Esc)
+        || (key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL))
+}
+
+/// Shows the photosensitivity warning until the user answers; false when they quit.
+fn accept_warning(out: &mut impl Write, settings: &mut Settings) -> io::Result<bool> {
+    queue!(out, terminal::Clear(ClearType::All))?;
+    for (row, line) in WARNING.lines().enumerate() {
+        queue!(out, cursor::MoveTo(2, row as u16 + 1), style::Print(line))?;
+    }
+    out.flush()?;
+    loop {
+        let event = event::read()?;
+        let Some(key) = pressed(&event) else {
+            continue;
+        };
+        if quits(key) {
+            return Ok(false);
+        }
+        match key.code {
+            KeyCode::Enter => {}
+            KeyCode::Char('p') => settings.photosensitive = true,
+            _ => continue,
+        }
+        settings.warning_accepted = true;
+        queue!(out, terminal::Clear(ClearType::All))?;
+        return Ok(true);
+    }
+}
+
+fn comfort(settings: &Settings) -> ComfortMode {
+    if settings.photosensitive {
+        ComfortMode::Photosensitive
+    } else {
+        ComfortMode::Off
+    }
+}
+
+/// The image size for a terminal: every column, two pixels per row, and one row left
+/// for the status line.
+fn image_size((cols, rows): (u16, u16)) -> (u32, u32) {
+    (
+        u32::from(cols.max(1)),
+        u32::from(rows.saturating_sub(1).max(1)) * 2,
+    )
+}
+
+/// The engine and the preset it plays.
+struct Player {
+    engine: Engine,
+    gpu: bool,
+    playlist: Playlist,
+    loaded: Option<PresetId>,
+    name: String,
+    switched: Instant,
+}
+
+impl Player {
+    /// Starts the playlist's current preset, or the first one after it in `direction`
+    /// that loads.
+    fn show(&mut self, direction: isize, transition: Transition) {
+        for _ in 0..self.playlist.len().max(1) {
+            let entry = self.playlist.current().clone();
+            if let Some(text) = entry.text()
+                && let Ok(id) = self.engine.load_preset(&text)
+            {
+                if self.engine.switch_to(id, transition).is_ok() {
+                    if let Some(old) = self.loaded.replace(id) {
+                        let _ = self.engine.unload_preset(old);
+                    }
+                    self.name = entry.name();
+                    self.switched = Instant::now();
+                    return;
+                }
+                let _ = self.engine.unload_preset(id);
+            }
+            if direction < 0 {
+                self.playlist.previous();
+            } else {
+                self.playlist.next();
+            }
+        }
+        self.name = "no preset loads".to_string();
+        self.switched = Instant::now();
+    }
+
+    fn step(&mut self, direction: isize) {
+        if direction < 0 {
+            self.playlist.previous();
+        } else {
+            self.playlist.next();
+        }
+        self.show(direction, Transition::Blend(BLEND_SECONDS));
+    }
+
+    /// Continues on the CPU after the GPU failed, with the presets that need no shaders.
+    fn fall_back_to_cpu(&mut self) {
+        let config = self.engine.config().clone();
+        self.engine = Engine::new(config);
+        self.gpu = false;
+        self.loaded = None;
+        self.show(1, Transition::Cut);
+    }
+}
+
+fn play(out: &mut impl Write, args: &Args, settings: &mut Settings) -> io::Result<()> {
+    if !settings.warning_accepted && !accept_warning(out, settings)? {
+        return Ok(());
+    }
+    let (width, height) = image_size(terminal::size()?);
+    let config = Config {
+        width,
+        height,
+        comfort: comfort(settings),
+        ..Config::default()
+    };
+    let (engine, gpu) = match Engine::with_gpu(config.clone()) {
+        Ok(engine) => (engine, true),
+        Err(_) => (Engine::new(config), false),
+    };
+    let seed = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map_or(1, |d| d.as_nanos() as u64);
+    let mut player = Player {
+        engine,
+        gpu,
+        playlist: Playlist::new(args.folder.as_deref(), gpu, seed),
+        loaded: None,
+        name: String::new(),
+        switched: Instant::now(),
+    };
+    player.show(1, Transition::Cut);
+    let capture = Capture::open();
+    let source = match &capture {
+        Ok(capture) => capture.source().to_string(),
+        Err(e) => format!("no audio: {e}"),
+    };
+
+    let started = Instant::now();
+    let mut hold = false;
+    let mut samples = Vec::new();
+    let mut rgba = Vec::new();
+    let mut previous: Option<Frame> = None;
+    let mut frame_seconds = FRAME_TIME.as_secs_f64();
+    loop {
+        let frame_start = Instant::now();
+        while event::poll(Duration::ZERO)? {
+            let event = event::read()?;
+            if let Event::Resize(cols, rows) = event {
+                let (w, h) = image_size((cols, rows));
+                player.engine.resize(w, h);
+                previous = None;
+                queue!(out, terminal::Clear(ClearType::All))?;
+                continue;
+            }
+            let Some(key) = pressed(&event) else {
+                continue;
+            };
+            if quits(key) {
+                return Ok(());
+            }
+            match key.code {
+                KeyCode::Char('n') | KeyCode::Right => player.step(1),
+                KeyCode::Char('p') | KeyCode::Left => player.step(-1),
+                KeyCode::Char(' ') => hold = !hold,
+                KeyCode::Char('f') => {
+                    settings.photosensitive = !settings.photosensitive;
+                    player.engine.set_comfort(comfort(settings));
+                }
+                _ => {}
+            }
+        }
+        if !hold && player.switched.elapsed().as_secs_f64() > SECONDS_PER_PRESET {
+            player.step(1);
+        }
+        if let Ok(capture) = &capture {
+            capture.drain(&mut samples);
+            if !samples.is_empty() {
+                player
+                    .engine
+                    .push_pcm(&samples, capture.channels(), capture.sample_rate());
+            }
+        }
+
+        let (w, h) = {
+            let config = player.engine.config();
+            (config.width as usize, config.height as usize)
+        };
+        rgba.resize(w * h * 4, 0);
+        match player
+            .engine
+            .render_into(started.elapsed().as_secs_f64(), &mut rgba, w * 4)
+        {
+            Ok(_) => {}
+            Err(tidewarp::Error::Gpu(_)) if player.gpu => {
+                player.fall_back_to_cpu();
+                continue;
+            }
+            Err(e) => return Err(io::Error::other(e.to_string())),
+        }
+        let frame = Frame::from_rgba(&rgba, w, h);
+        let status = format!(
+            " {}{}{}  |  {}  |  {:.0} fps  |  n/p next/prev  space hold  f photosensitive  q quit",
+            player.name,
+            if hold { "  [held]" } else { "" },
+            if settings.photosensitive {
+                "  [photosensitive]"
+            } else {
+                ""
+            },
+            source,
+            1.0 / frame_seconds.max(1e-3),
+        );
+        screen::draw(out, &frame, previous.as_ref(), &status)?;
+        out.flush()?;
+        previous = Some(frame);
+
+        if let Some(rest) = FRAME_TIME.checked_sub(frame_start.elapsed()) {
+            std::thread::sleep(rest);
+        }
+        frame_seconds += (frame_start.elapsed().as_secs_f64() - frame_seconds) * 0.1;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_image_fills_the_terminal_above_the_status_line() {
+        assert_eq!(image_size((80, 24)), (80, 46));
+        assert_eq!(image_size((0, 0)), (1, 2));
+    }
+
+    #[test]
+    fn the_warning_says_may_and_never_safe() {
+        assert!(WARNING.contains("may contain flashing lights"));
+        assert!(!WARNING.to_lowercase().contains("safe"));
+    }
 }

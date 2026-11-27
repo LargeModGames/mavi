@@ -15,3 +15,7 @@ categories = ["command-line-utilities", "multimedia::audio", "visualization"]
 workspace = true
 
 [dependencies]
+cpal = "0.18.2"
+crossterm = "0.29.0"
+dirs = "7.0.0"
+tidewarp = { version = "0.2", features = ["gpu"] }
