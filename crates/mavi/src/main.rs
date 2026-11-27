@@ -166,6 +166,36 @@ fn image_size((cols, rows): (u16, u16)) -> (u32, u32) {
     )
 }
 
+const KEYS: &str = "n/p next/prev  space hold  f photosensitive  q quit";
+const KEYS_SHORT: &str = "n p space f q";
+
+/// The status line for `width` columns: the keys stay on the right; when space runs
+/// out, the source goes first, then the frame rate, and then the title is cut.
+fn status_line(width: usize, title: &str, source: &str, fps: &str) -> String {
+    let keys = if width >= KEYS.chars().count() + 24 {
+        KEYS
+    } else {
+        KEYS_SHORT
+    };
+    let room = width.saturating_sub(keys.chars().count() + 3);
+    let candidates = [
+        format!(" {title}  |  {source}  |  {fps}"),
+        format!(" {title}  |  {fps}"),
+        format!(" {title}"),
+    ];
+    let mut left = candidates
+        .iter()
+        .find(|c| c.chars().count() <= room)
+        .cloned()
+        .unwrap_or_else(|| {
+            let cut: String = candidates[2].chars().take(room.saturating_sub(1)).collect();
+            format!("{cut}\u{2026}")
+        });
+    let gap = width.saturating_sub(left.chars().count() + keys.chars().count() + 1);
+    left.extend(std::iter::repeat_n(' ', gap));
+    format!("{left}{keys} ")
+}
+
 /// The engine and the preset it plays.
 struct Player {
     engine: Engine,
@@ -324,8 +354,8 @@ fn play(
             Err(e) => return Err(io::Error::other(e.to_string())),
         }
         let frame = Frame::from_rgba(&rgba, w, h);
-        let status = format!(
-            " {}{}{}  |  {}  |  {:.0} fps  |  n/p next/prev  space hold  f photosensitive  q quit",
+        let title = format!(
+            "{}{}{}",
             player.name,
             if hold { "  [held]" } else { "" },
             if settings.photosensitive {
@@ -333,9 +363,9 @@ fn play(
             } else {
                 ""
             },
-            source,
-            1.0 / frame_seconds.max(1e-3),
         );
+        let fps = format!("{:.0} fps", 1.0 / frame_seconds.max(1e-3));
+        let status = status_line(w, &title, &source, &fps);
         screen::draw(out, &frame, previous.as_ref(), &status)?;
         out.flush()?;
         previous = Some(frame);
@@ -355,6 +385,37 @@ mod tests {
     fn the_image_fills_the_terminal_above_the_status_line() {
         assert_eq!(image_size((80, 24)), (80, 46));
         assert_eq!(image_size((0, 0)), (1, 2));
+    }
+
+    #[test]
+    fn a_long_title_is_cut_and_the_keys_stay_visible() {
+        let line = status_line(80, &"x".repeat(200), "loopback: Speakers", "60 fps");
+        assert_eq!(line.chars().count(), 80);
+        assert!(line.ends_with(&format!("{KEYS} ")), "{line}");
+        assert!(line.contains('\u{2026}'), "{line}");
+    }
+
+    #[test]
+    fn the_source_goes_first_and_then_the_frame_rate() {
+        let all = status_line(120, "Dancer", "loopback: Speakers", "60 fps");
+        assert!(all.contains("Speakers") && all.contains("60 fps"), "{all}");
+        let no_source = status_line(
+            100,
+            "A longer preset name here",
+            "loopback: Speakers",
+            "60 fps",
+        );
+        assert!(
+            !no_source.contains("Speakers") && no_source.contains("60 fps"),
+            "{no_source}"
+        );
+    }
+
+    #[test]
+    fn a_narrow_terminal_gets_the_short_keys() {
+        let line = status_line(40, "Dancer", "loopback: Speakers", "60 fps");
+        assert!(line.ends_with(&format!("{KEYS_SHORT} ")), "{line}");
+        assert!(line.chars().count() <= 40, "{line}");
     }
 
     #[test]
