@@ -96,12 +96,14 @@ fn run(args: &Args, settings: &mut Settings) -> io::Result<()> {
     let capture = Capture::open();
     // The colors are the picture, so NO_COLOR does not apply.
     style::force_color_output(true);
+    let terminal = Terminal::enter(&mut io::stdout())?;
     let mut out = io::BufWriter::with_capacity(1 << 20, io::stdout());
-    let terminal = Terminal::enter(&mut out)?;
     let default_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         restore();
         default_hook(info);
+        // An unwind would flush the queued frame over the message on the normal screen.
+        std::process::exit(101);
     }));
     let support = if args.graphics == Some(Graphics::Blocks) {
         Support::default()
@@ -113,6 +115,7 @@ fn run(args: &Args, settings: &mut Settings) -> io::Result<()> {
     let display = Display {
         mode,
         cell: support.cell.unwrap_or(graphics::DEFAULT_CELL),
+        colors: support.colors.unwrap_or(256),
     };
     let result = play(&mut out, args, settings, capture, display);
     let _ = out.flush();
@@ -155,6 +158,8 @@ struct Display {
     mode: Graphics,
     /// Pixels per cell, width and height.
     cell: (u32, u32),
+    /// Sixel color registers.
+    colors: u32,
 }
 
 fn restore() {
@@ -466,6 +471,11 @@ fn play(
         let status = status_line(usize::from(cols), &title, &source, &fps);
         let status_row = rows.saturating_sub(1);
         image.clear();
+        // The terminal shows the frame when it is complete, so a Kitty image that is
+        // replaced does not blank out.
+        queue!(out, terminal::BeginSynchronizedUpdate)?;
+        // The engine clamps each side to the GPU limit, so its size is the size of `rgba`.
+        let rendered = (w as u32, h as u32);
         match display.mode {
             Graphics::Blocks => {
                 frame.fill(&rgba, w, h);
@@ -473,14 +483,15 @@ fn play(
                 std::mem::swap(&mut frame, &mut previous);
             }
             Graphics::Kitty => {
-                kitty::encode(&rgba, size.width, size.height, cols, status_row, &mut image);
+                kitty::encode(&rgba, rendered.0, rendered.1, cols, status_row, &mut image);
                 screen::draw_image(out, &image, status_row, usize::from(cols), &status)?;
             }
             Graphics::Sixel => {
-                sixel.encode(&rgba, size.width, size.height, size.scale, &mut image);
+                sixel.encode(&rgba, rendered, size.scale, display.colors, &mut image);
                 screen::draw_image(out, &image, status_row, usize::from(cols), &status)?;
             }
         }
+        queue!(out, terminal::EndSynchronizedUpdate)?;
         out.flush()?;
         redraw = false;
 

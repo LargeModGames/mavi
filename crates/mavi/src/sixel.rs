@@ -33,12 +33,20 @@ impl Encoder {
     /// never reaches past the area it was sized for.
     ///
     /// Each Sixel pixel is `scale` terminal pixels tall through the pixel aspect ratio, so
-    /// the terminal decodes one row per image row.
-    pub fn encode(&mut self, rgba: &[u8], width: u32, height: u32, scale: u32, out: &mut Vec<u8>) {
+    /// the terminal decodes one row per image row. The palette has at most `colors`
+    /// entries, the registers the terminal has.
+    pub fn encode(
+        &mut self,
+        rgba: &[u8],
+        (width, height): (u32, u32),
+        scale: u32,
+        colors: u32,
+        out: &mut Vec<u8>,
+    ) {
         let (width, height) = (width as usize, height as usize);
         let scale = scale.max(1) as usize;
         let rows = if height >= 6 { height / 6 * 6 } else { height };
-        let palette = self.quantize(rgba, width * rows);
+        let palette = self.quantize(rgba, width * rows, (colors as usize).clamp(2, COLORS));
         let _ = write!(out, "\x1bPq\"{scale};1;{};{rows}", width * scale);
         let percent = |c: u8| (u32::from(c) * 100 + 127) / 255;
         for (i, [r, g, b]) in palette.iter().enumerate() {
@@ -89,10 +97,10 @@ impl Encoder {
         out.extend_from_slice(b"\x1b\\");
     }
 
-    /// Splits the first `count` pixels into at most [`COLORS`] boxes, each time the box with
+    /// Splits the first `count` pixels into at most `colors` boxes, each time the box with
     /// the widest range times pixel count at the median of that channel. Fills `indices`
     /// and returns the average color of each box.
-    fn quantize(&mut self, rgba: &[u8], count: usize) -> Vec<[u8; 3]> {
+    fn quantize(&mut self, rgba: &[u8], count: usize, colors: usize) -> Vec<[u8; 3]> {
         self.pixels.clear();
         self.pixels.extend(
             rgba.as_chunks::<4>()
@@ -107,7 +115,7 @@ impl Encoder {
         );
         let count = self.pixels.len();
         let mut boxes = vec![measure(&self.pixels, 0, count)];
-        while boxes.len() < COLORS {
+        while boxes.len() < colors {
             let Some(at) = (0..boxes.len())
                 .filter(|&i| boxes[i].range > 0)
                 .max_by_key(|&i| {
@@ -179,7 +187,7 @@ mod tests {
 
     fn sixel(rgba: &[u8], width: u32, height: u32, scale: u32) -> String {
         let mut out = Vec::new();
-        Encoder::default().encode(rgba, width, height, scale, &mut out);
+        Encoder::default().encode(rgba, (width, height), scale, 256, &mut out);
         String::from_utf8(out).unwrap()
     }
 
@@ -258,5 +266,8 @@ mod tests {
             .collect();
         let text = sixel(&rgba, 64, 64, 1);
         assert_eq!(split(&text).0.len(), COLORS);
+        let mut out = Vec::new();
+        Encoder::default().encode(&rgba, (64, 64), 1, 16, &mut out);
+        assert_eq!(split(&String::from_utf8(out).unwrap()).0.len(), 16);
     }
 }

@@ -35,6 +35,8 @@ pub struct Support {
     pub sixel: bool,
     /// Pixels per cell, width and height.
     pub cell: Option<(u32, u32)>,
+    /// How many Sixel color registers there are.
+    pub colors: Option<u32>,
 }
 
 impl Support {
@@ -50,9 +52,13 @@ impl Support {
     }
 }
 
-/// A Kitty graphics query, the cell size in pixels, and the primary device attributes.
-/// Every terminal answers the last one, so its reply ends the wait.
-const QUERY: &[u8] = b"\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\\x1b[16t\x1b[c";
+/// A Kitty graphics query. tmux and screen take it as a window title, so it is left out
+/// there.
+const KITTY_QUERY: &[u8] = b"\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\";
+
+/// The cell size in pixels, the number of Sixel color registers, and the primary device
+/// attributes. Every terminal answers the last one, so its reply ends the wait.
+const QUERY: &[u8] = b"\x1b[16t\x1b[?1;1;0S\x1b[c";
 
 /// The cell size when the terminal does not report one; Windows Terminal reports this.
 pub const DEFAULT_CELL: (u32, u32) = (10, 20);
@@ -66,7 +72,7 @@ pub fn query(out: &mut impl Write, timeout: Duration) -> io::Result<Support> {
         let mut reply = Vec::new();
         // At least the buffer size of stdin, so no byte stays behind in its buffer.
         let mut buf = [0u8; 8192];
-        while da1_end(&reply).is_none() {
+        while !has_da1(&reply) {
             match io::stdin().read(&mut buf) {
                 Ok(0) | Err(_) => break,
                 Ok(n) => reply.extend_from_slice(&buf[..n]),
@@ -74,50 +80,81 @@ pub fn query(out: &mut impl Write, timeout: Duration) -> io::Result<Support> {
         }
         let _ = tx.send(reply);
     });
+    let env = |name: &str| std::env::var(name).ok();
+    let multiplexer = env("TMUX").is_some()
+        || env("STY").is_some()
+        || env("TERM").is_some_and(|t| t.starts_with("screen") || t.starts_with("tmux"));
+    if !multiplexer {
+        out.write_all(KITTY_QUERY)?;
+    }
     out.write_all(QUERY)?;
     out.flush()?;
-    let mut support = rx
-        .recv_timeout(timeout)
-        .map_or_else(|_| Support::default(), |r| parse(&r));
-    let term_program = std::env::var("TERM_PROGRAM").ok();
-    support.kitty |= cfg!(windows) && kitty_behind_conpty(term_program.as_deref());
+    let reply = rx.recv_timeout(timeout).unwrap_or_default();
+    let mut support = parse(&reply);
+    support.kitty |= cfg!(windows) && kitty_behind_conpty(env("TERM_PROGRAM").as_deref(), &reply);
     Ok(support)
 }
 
-/// On Windows, ConPTY drops the reply to the Kitty query, so a terminal known to show
-/// Kitty images counts by its name.
-fn kitty_behind_conpty(term_program: Option<&str>) -> bool {
-    term_program == Some("WezTerm")
+/// On Windows, ConPTY cuts the reply to the Kitty query down to its last byte, a lone
+/// `\`. That byte from a terminal known to show Kitty images counts as the reply; the
+/// name alone does not, as a child console inherits it.
+fn kitty_behind_conpty(term_program: Option<&str>, reply: &[u8]) -> bool {
+    let lone_backslash = reply
+        .iter()
+        .enumerate()
+        .any(|(i, &b)| b == b'\\' && (i == 0 || reply[i - 1] != 0x1b));
+    term_program == Some("WezTerm") && lone_backslash
 }
 
 pub fn parse(reply: &[u8]) -> Support {
-    let csi = |prefix: &[u8], end: u8| -> Option<Vec<u32>> {
-        let start = find(reply, prefix)? + prefix.len();
-        let len = reply[start..].iter().position(|&b| b == end)?;
-        let params = std::str::from_utf8(&reply[start..start + len]).ok()?;
-        params.split(';').map(|p| p.parse().ok()).collect()
-    };
-    Support {
+    let mut support = Support {
         kitty: find(reply, b"\x1b_Gi=31;OK").is_some(),
-        sixel: csi(b"\x1b[?", b'c').is_some_and(|attributes| attributes.contains(&4)),
-        cell: csi(b"\x1b[6;", b't').and_then(|hw| match hw[..] {
-            [h, w] if h > 0 && w > 0 => Some((w, h)),
-            _ => None,
-        }),
+        ..Support::default()
+    };
+    for (private, params, end) in csi_replies(reply) {
+        match (private, end, &params[..]) {
+            (true, b'c', attributes) => support.sixel = attributes.contains(&4),
+            (false, b't', &[6, h, w]) if h > 0 && w > 0 => support.cell = Some((w, h)),
+            (true, b'S', &[1, 0, colors]) => support.colors = Some(colors),
+            _ => {}
+        }
     }
+    support
+}
+
+/// The CSI replies in `reply`: whether they start with `?`, their numbers, and the final
+/// byte. A reply with a number that does not parse is skipped.
+fn csi_replies(reply: &[u8]) -> impl Iterator<Item = (bool, Vec<u32>, u8)> + '_ {
+    let mut at = 0;
+    std::iter::from_fn(move || {
+        while let Some(start) = find(&reply[at..], b"\x1b[") {
+            let body = &reply[at + start + 2..];
+            let private = body.first() == Some(&b'?');
+            let params = &body[usize::from(private)..];
+            let len = params
+                .iter()
+                .position(|&b| !(b.is_ascii_digit() || b == b';'))?;
+            at += start + 2 + usize::from(private) + len + 1;
+            let numbers: Option<Vec<u32>> = std::str::from_utf8(&params[..len])
+                .ok()?
+                .split(';')
+                .map(|p| p.parse().ok())
+                .collect();
+            if let Some(numbers) = numbers {
+                return Some((private, numbers, params[len]));
+            }
+        }
+        None
+    })
 }
 
 fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     haystack.windows(needle.len()).position(|w| w == needle)
 }
 
-/// Where the reply to the device attributes query ends.
-fn da1_end(reply: &[u8]) -> Option<usize> {
-    let start = find(reply, b"\x1b[?")? + 3;
-    let len = reply[start..]
-        .iter()
-        .position(|&b| !(b.is_ascii_digit() || b == b';'))?;
-    (reply[start + len] == b'c').then_some(start + len)
+/// True when `reply` holds the reply to the device attributes query.
+fn has_da1(reply: &[u8]) -> bool {
+    csi_replies(reply).any(|(private, _, end)| private && end == b'c')
 }
 
 /// The cell size from the window size in pixels, when the terminal reports one.
@@ -186,10 +223,23 @@ mod tests {
                 kitty: false,
                 sixel: true,
                 cell: Some((10, 20)),
+                colors: None,
             }
         );
         assert_eq!(support.best(), Graphics::Sixel);
-        assert_eq!(da1_end(reply), Some(reply.len() - 1));
+        assert!(has_da1(reply));
+    }
+
+    #[test]
+    fn the_register_count_comes_before_the_device_attributes() {
+        let reply = b"\x1b[6;22;10t\x1b[?1;0;1024S\x1b[?62;4;22;28;52c";
+        assert!(has_da1(reply));
+        let support = parse(reply);
+        assert_eq!(support.colors, Some(1024));
+        assert!(support.sixel);
+        assert_eq!(support.cell, Some((10, 22)));
+        // A VT340 setup of xterm has 16 registers.
+        assert_eq!(parse(b"\x1b[?1;0;16S\x1b[?63;4c").colors, Some(16));
     }
 
     #[test]
@@ -203,16 +253,29 @@ mod tests {
         // The reply WezTerm gives through ConPTY: the Kitty answer is cut to its last byte.
         let reply = b"\\\x1b[?65;4;6;18;22;52c";
         assert_eq!(parse(reply).best(), Graphics::Sixel);
-        assert!(kitty_behind_conpty(Some("WezTerm")));
-        assert!(!kitty_behind_conpty(Some("vscode")));
-        assert!(!kitty_behind_conpty(None));
+        assert!(kitty_behind_conpty(Some("WezTerm"), reply));
+        assert!(!kitty_behind_conpty(Some("vscode"), reply));
+        assert!(!kitty_behind_conpty(None, reply));
+    }
+
+    #[test]
+    fn an_inherited_wezterm_name_without_the_cut_reply_is_not_kitty() {
+        // Windows Terminal, started from a WezTerm shell: the name is inherited.
+        let reply = b"\x1b[6;20;10t\x1b[?61;4;6;7;14;21;22;23;24;28;32;42;52c";
+        assert!(!kitty_behind_conpty(Some("WezTerm"), reply));
+        // A full Kitty reply ends with ESC \, which is not a lone backslash.
+        assert!(!kitty_behind_conpty(
+            Some("WezTerm"),
+            b"\x1b_Gi=31;OK\x1b\\"
+        ));
     }
 
     #[test]
     fn a_partial_or_empty_reply_supports_nothing() {
         assert_eq!(parse(b""), Support::default());
         assert_eq!(parse(b"\x1b[?62;4"), Support::default());
-        assert_eq!(da1_end(b"\x1b[?62;4"), None);
+        assert!(!has_da1(b"\x1b[?62;4"));
+        assert!(!has_da1(b"\x1b[?1;0;256S"));
         assert_eq!(parse(b"\x1b[?62;22c").best(), Graphics::Blocks);
     }
 
