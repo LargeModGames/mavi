@@ -213,7 +213,12 @@ fn to_f32<T: Sample>(sample: T) -> f32
 where
     f32: FromSample<T>,
 {
-    sample.to_sample::<f32>().clamp(-1.0, 1.0)
+    let value = sample.to_sample::<f32>();
+    if value.is_finite() {
+        value.clamp(-1.0, 1.0)
+    } else {
+        0.0
+    }
 }
 
 /// Samples up to a capacity; a push past it drops the oldest ones.
@@ -251,6 +256,12 @@ mod tests {
         assert_eq!(to_f32(0.25f32), 0.25);
         assert_eq!(to_f32(1.5f32), 1.0);
         assert_eq!(to_f32(-2.0f64), -1.0);
+    }
+
+    #[test]
+    fn non_finite_samples_become_silence() {
+        assert_eq!(to_f32(f32::NAN), 0.0);
+        assert_eq!(to_f32(f64::INFINITY), 0.0);
     }
 
     #[test]
