@@ -25,6 +25,9 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project us
 - The audio capture opens again when it fails or the default output changes.
 - Real pixels through the Kitty and Sixel image protocols. mavi asks the terminal at
   start and takes the best protocol; `--graphics kitty|sixel|blocks` chooses one.
+- Favourite presets: `*` marks the current preset and `F` plays the favourites only.
+  `x` hides a preset, so that it never plays again. Both lists are text files in the
+  config folder.
 
 ### Changed
 

@@ -25,8 +25,13 @@ impl Settings {
     }
 }
 
+/// mavi's folder in the user's config directory.
+pub fn folder() -> Option<PathBuf> {
+    dirs::config_dir().map(|dir| dir.join("mavi"))
+}
+
 fn file() -> Option<PathBuf> {
-    dirs::config_dir().map(|dir| dir.join("mavi").join("settings.txt"))
+    folder().map(|dir| dir.join("settings.txt"))
 }
 
 fn load_from(path: &Path) -> Settings {

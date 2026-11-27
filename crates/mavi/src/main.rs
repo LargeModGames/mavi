@@ -3,6 +3,7 @@
 mod args;
 mod audio;
 mod graphics;
+mod marks;
 mod presets;
 mod screen;
 mod settings;
@@ -30,6 +31,8 @@ use textures::TextureFiles;
 /// Seconds before the next preset blends in, unless the preset is held.
 const SECONDS_PER_PRESET: f64 = 30.0;
 const BLEND_SECONDS: f64 = 3.0;
+/// How long a message stays on the status line.
+const MESSAGE_TIME: Duration = Duration::from_secs(3);
 const FRAME_TIME: Duration = Duration::from_micros(16_667);
 /// How often a failed, missing or outdated audio capture is opened again.
 const AUDIO_CHECK: Duration = Duration::from_secs(2);
@@ -228,8 +231,39 @@ fn comfort(settings: &Settings) -> ComfortMode {
     }
 }
 
-const KEYS: &str = "n/p next/prev  space hold  f photosensitive  q quit";
-const KEYS_SHORT: &str = "n p space f q";
+const KEYS: &str =
+    "n/p next/prev  space hold  * fav  F favs only  x hide  f photosensitive  q quit";
+const KEYS_SHORT: &str = "n p space * F x f q";
+
+/// `count` with the word for one or for many.
+fn counted(count: usize, one: &str, many: &str) -> String {
+    format!("{count} {}", if count == 1 { one } else { many })
+}
+
+/// The preset name for the status line with its marks.
+fn title(
+    name: &str,
+    favourite: bool,
+    favourites_only: bool,
+    hold: bool,
+    photosensitive: bool,
+) -> String {
+    let mut title = String::new();
+    if favourite {
+        title.push_str("* ");
+    }
+    title.push_str(name);
+    for (on, mark) in [
+        (favourites_only, "  [favourites]"),
+        (hold, "  [held]"),
+        (photosensitive, "  [photosensitive]"),
+    ] {
+        if on {
+            title.push_str(mark);
+        }
+    }
+    title
+}
 
 /// The status line for `width` columns: the keys stay on the right; when space runs
 /// out, the source goes first, then the frame rate, and then the title is cut.
@@ -267,12 +301,14 @@ struct Player {
     name: String,
     switched: Instant,
     textures: TextureFiles,
+    message: Option<(String, Instant)>,
 }
 
 impl Player {
     /// Starts the playlist's current preset, or the first one after it in `direction`
-    /// that loads.
+    /// that loads, until the list is around.
     fn show(&mut self, direction: isize, transition: Transition) {
+        let first = self.playlist.position();
         for _ in 0..self.playlist.len().max(1) {
             let entry = self.playlist.current().clone();
             if let Some(text) = entry.text()
@@ -292,6 +328,9 @@ impl Player {
                 self.playlist.previous();
             } else {
                 self.playlist.next();
+            }
+            if self.playlist.position() == first {
+                break;
             }
         }
         self.name = "no preset loads".to_string();
@@ -323,6 +362,55 @@ impl Player {
             self.playlist.next();
         }
         self.show(direction, Transition::Blend(BLEND_SECONDS));
+    }
+
+    /// Shows `text` on the status line for [`MESSAGE_TIME`].
+    fn say(&mut self, text: String) {
+        self.message = Some((text, Instant::now()));
+    }
+
+    fn message(&self) -> Option<&str> {
+        self.message
+            .as_ref()
+            .filter(|(_, said)| said.elapsed() < MESSAGE_TIME)
+            .map(|(text, _)| text.as_str())
+    }
+
+    fn toggle_favourite(&mut self) {
+        self.playlist.toggle_favourite();
+        if let Err(e) = marks::save(marks::FAVOURITES, self.playlist.favourites()) {
+            self.say(format!("cannot save the favourites: {e}"));
+        }
+    }
+
+    fn toggle_favourites_only(&mut self) {
+        let before = self.playlist.position();
+        if !self.playlist.toggle_favourites_only() {
+            self.say("no favourites yet: * marks one".to_string());
+            return;
+        }
+        if self.playlist.position() != before {
+            self.show(1, Transition::Blend(BLEND_SECONDS));
+        }
+        let playing = self.playlist.playing();
+        self.say(if self.playlist.favourites_only() {
+            format!("playing {}", counted(playing, "favourite", "favourites"))
+        } else {
+            format!("playing all {}", counted(playing, "preset", "presets"))
+        });
+    }
+
+    fn hide(&mut self) {
+        let name = self.playlist.current().name();
+        if !self.playlist.hide() {
+            self.say("the last preset cannot be hidden".to_string());
+            return;
+        }
+        self.show(1, Transition::Blend(BLEND_SECONDS));
+        match marks::save(marks::HIDDEN, self.playlist.hidden()) {
+            Ok(()) => self.say(format!("hidden: {name}")),
+            Err(e) => self.say(format!("cannot save the hidden presets: {e}")),
+        }
     }
 
     /// Continues on the CPU after the GPU failed, with the presets that need no shaders.
@@ -368,14 +456,17 @@ fn play(
     let seed = SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)
         .map_or(1, |d| d.as_nanos() as u64);
+    let playlist = Playlist::new(args.folder.as_deref(), gpu, seed)
+        .with_marks(marks::load(marks::FAVOURITES), marks::load(marks::HIDDEN));
     let mut player = Player {
         engine,
         gpu,
-        playlist: Playlist::new(args.folder.as_deref(), gpu, seed),
+        playlist,
         loaded: None,
         name: String::new(),
         switched: Instant::now(),
         textures,
+        message: None,
     };
     player.show(1, Transition::Cut);
     let mut capture = capture;
@@ -404,6 +495,9 @@ fn play(
                 KeyCode::Char('n') | KeyCode::Right => player.step(1),
                 KeyCode::Char('p') | KeyCode::Left => player.step(-1),
                 KeyCode::Char(' ') => hold = !hold,
+                KeyCode::Char('*') => player.toggle_favourite(),
+                KeyCode::Char('F') => player.toggle_favourites_only(),
+                KeyCode::Char('x') => player.hide(),
                 KeyCode::Char('f') => {
                     settings.photosensitive = !settings.photosensitive;
                     player.engine.set_comfort(comfort(settings));
@@ -461,15 +555,17 @@ fn play(
             }
             Err(e) => return Err(io::Error::other(e.to_string())),
         }
-        let title = format!(
-            "{}{}{}",
-            player.name,
-            if hold { "  [held]" } else { "" },
-            if settings.photosensitive {
-                "  [photosensitive]"
-            } else {
-                ""
+        let title = player.message().map_or_else(
+            || {
+                title(
+                    &player.name,
+                    player.playlist.is_favourite(),
+                    player.playlist.favourites_only(),
+                    hold,
+                    settings.photosensitive,
+                )
             },
+            str::to_string,
         );
         let fps = format!("{:.0} fps", 1.0 / frame_seconds.max(1e-3));
         let status = status_line(usize::from(cols), &title, &source, &fps);
@@ -512,18 +608,20 @@ mod tests {
 
     #[test]
     fn a_long_title_is_cut_and_the_keys_stay_visible() {
-        let line = status_line(80, &"x".repeat(200), "loopback: Speakers", "60 fps");
-        assert_eq!(line.chars().count(), 80);
+        let width = KEYS.chars().count() + 30;
+        let line = status_line(width, &"x".repeat(200), "loopback: Speakers", "60 fps");
+        assert_eq!(line.chars().count(), width);
         assert!(line.ends_with(&format!("{KEYS} ")), "{line}");
         assert!(line.contains('\u{2026}'), "{line}");
     }
 
     #[test]
     fn the_source_goes_first_and_then_the_frame_rate() {
-        let all = status_line(120, "Dancer", "loopback: Speakers", "60 fps");
+        let keys = KEYS.chars().count();
+        let all = status_line(keys + 60, "Dancer", "loopback: Speakers", "60 fps");
         assert!(all.contains("Speakers") && all.contains("60 fps"), "{all}");
         let no_source = status_line(
-            100,
+            keys + 43,
             "A longer preset name here",
             "loopback: Speakers",
             "60 fps",
@@ -539,6 +637,21 @@ mod tests {
         let line = status_line(40, "Dancer", "loopback: Speakers", "60 fps");
         assert!(line.ends_with(&format!("{KEYS_SHORT} ")), "{line}");
         assert!(line.chars().count() <= 40, "{line}");
+    }
+
+    #[test]
+    fn the_title_marks_a_favourite_and_the_modes() {
+        assert_eq!(title("Dancer", false, false, false, false), "Dancer");
+        assert_eq!(
+            title("Dancer", true, true, true, true),
+            "* Dancer  [favourites]  [held]  [photosensitive]"
+        );
+    }
+
+    #[test]
+    fn a_count_takes_the_word_for_one_or_for_many() {
+        assert_eq!(counted(1, "favourite", "favourites"), "1 favourite");
+        assert_eq!(counted(14, "favourite", "favourites"), "14 favourites");
     }
 
     #[test]

@@ -52,10 +52,15 @@ keys:
   n, Right           next preset
   p, Left            previous preset
   space              hold the preset
+  *                  mark the preset as a favourite, or remove the mark
+  F                  all presets or the favourites only
+  x                  hide the preset: it never plays again
   f                  photosensitive mode on or off
   q, Esc             quit
 
 The settings file is settings.txt in the mavi folder in your config directory.
+The favourite and the hidden presets are in favourites.txt and hidden.txt in
+the same folder, one preset per line.
 
 MilkDrop presets may contain flashing lights, fast motion and patterns. The
 photosensitive mode lowers the risk of a seizure, but it does not remove it.
@@ -194,6 +199,8 @@ mod tests {
             "--help",
             "--version",
             "space",
+            "favourites only",
+            "hidden.txt",
             "Esc",
             "the mavi folder in your config directory",
         ] {

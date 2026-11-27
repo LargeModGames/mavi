@@ -52,8 +52,16 @@ there.
 | `n`, `→` | next preset |
 | `p`, `←` | previous preset |
 | `space` | hold the preset (no change every 30 seconds) |
+| `*` | mark the preset as a favourite, or remove the mark |
+| `F` | all presets or the favourites only |
+| `x` | hide the preset: it never plays again |
 | `f` | photosensitive mode on or off |
 | `q`, `Esc` | quit |
+
+The favourite and the hidden presets are kept in `favourites.txt` and `hidden.txt`, in
+the mavi folder in your config directory beside `settings.txt`. Each line is one preset:
+its path below the preset folder, or `builtin:` and the name for a built-in preset. To
+play a hidden preset again, remove its line.
 
 mavi plays what your computer plays:
 

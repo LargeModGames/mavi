@@ -1,6 +1,6 @@
 //! The list of presets to play.
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 
 use tidewarp::presets::{ALL, BuiltinPreset, SHADER};
@@ -45,6 +45,24 @@ impl Entry {
             }
         }
     }
+
+    /// The line for this preset in the favourites and the hidden file: the path below
+    /// `folder` with `/` between its parts, or `builtin:` and the name.
+    fn key(&self, folder: Option<&Path>) -> String {
+        match self {
+            Entry::Builtin(preset) => format!("builtin:{}", preset.name),
+            Entry::File(path) => {
+                let relative = folder
+                    .and_then(|folder| path.strip_prefix(folder).ok())
+                    .unwrap_or(path);
+                let parts: Vec<_> = relative
+                    .components()
+                    .map(|part| part.as_os_str().to_string_lossy())
+                    .collect();
+                parts.join("/")
+            }
+        }
+    }
 }
 
 /// The presets in play order, with the one playing now.
@@ -52,6 +70,10 @@ impl Entry {
 pub struct Playlist {
     entries: Vec<Entry>,
     current: usize,
+    folder: Option<PathBuf>,
+    favourites: BTreeSet<String>,
+    hidden: BTreeSet<String>,
+    favourites_only: bool,
 }
 
 impl Playlist {
@@ -70,7 +92,25 @@ impl Playlist {
         Playlist {
             entries,
             current: 0,
+            folder: folder.map(Path::to_path_buf),
+            favourites: BTreeSet::new(),
+            hidden: BTreeSet::new(),
+            favourites_only: false,
         }
+    }
+
+    /// Takes the favourite and the hidden presets by key; the hidden ones leave the list.
+    pub fn with_marks(
+        mut self,
+        favourites: BTreeSet<String>,
+        hidden: BTreeSet<String>,
+    ) -> Playlist {
+        let folder = self.folder.as_deref();
+        self.entries
+            .retain(|entry| !hidden.contains(&entry.key(folder)));
+        self.favourites = favourites;
+        self.hidden = hidden;
+        self
     }
 
     /// The preset playing now.
@@ -78,17 +118,115 @@ impl Playlist {
         self.entries.get(self.current).unwrap_or(&FALLBACK)
     }
 
-    /// Moves to the next preset, after the last back to the first.
+    /// The place of the current preset in the list.
+    pub fn position(&self) -> usize {
+        self.current
+    }
+
+    /// Moves to the next preset, after the last back to the first. With only the
+    /// favourites playing, the other presets are passed.
     pub fn next(&mut self) {
-        self.current = (self.current + 1).checked_rem(self.len()).unwrap_or(0);
+        self.seek(false, Playlist::shown);
     }
 
     /// Moves to the previous preset, before the first to the last.
     pub fn previous(&mut self) {
-        self.current = self
-            .current
-            .checked_sub(1)
-            .unwrap_or_else(|| self.len().saturating_sub(1));
+        self.seek(true, Playlist::shown);
+    }
+
+    /// Moves to the nearest other preset that `wanted` accepts, forward or `back` and
+    /// around the ends; false when there is none.
+    fn seek(&mut self, back: bool, wanted: impl Fn(&Playlist, usize) -> bool) -> bool {
+        let len = self.len();
+        let found = (1..len)
+            .map(|distance| (self.current + if back { len - distance } else { distance }) % len)
+            .find(|&index| wanted(self, index));
+        if let Some(index) = found {
+            self.current = index;
+        }
+        found.is_some()
+    }
+
+    /// Whether the preset at `index` plays in the current mode.
+    fn shown(&self, index: usize) -> bool {
+        !self.favourites_only || self.favourite_at(index)
+    }
+
+    fn favourite_at(&self, index: usize) -> bool {
+        let key = self.entries[index].key(self.folder.as_deref());
+        self.favourites.contains(&key)
+    }
+
+    fn has_favourites(&self) -> bool {
+        (0..self.len()).any(|index| self.favourite_at(index))
+    }
+
+    fn key(&self) -> String {
+        self.current().key(self.folder.as_deref())
+    }
+
+    /// Whether the preset playing now is a favourite.
+    pub fn is_favourite(&self) -> bool {
+        self.favourites.contains(&self.key())
+    }
+
+    /// Marks the preset playing now as a favourite, or removes the mark. Without a
+    /// favourite left, all presets play again.
+    pub fn toggle_favourite(&mut self) {
+        let key = self.key();
+        if !self.favourites.remove(&key) {
+            self.favourites.insert(key);
+        }
+        self.favourites_only &= self.has_favourites();
+    }
+
+    /// Whether only the favourites play.
+    pub fn favourites_only(&self) -> bool {
+        self.favourites_only
+    }
+
+    /// The number of presets that play in the current mode.
+    pub fn playing(&self) -> usize {
+        (0..self.len()).filter(|&index| self.shown(index)).count()
+    }
+
+    /// Switches between all presets and the favourites only, and moves to a favourite
+    /// when the current preset is none; false when there is no favourite to play.
+    pub fn toggle_favourites_only(&mut self) -> bool {
+        if !self.favourites_only && !self.has_favourites() {
+            return false;
+        }
+        self.favourites_only = !self.favourites_only;
+        if !self.shown(self.current) {
+            self.next();
+        }
+        true
+    }
+
+    /// Hides the preset playing now for good and moves to the next one; false for the
+    /// last preset, which stays.
+    pub fn hide(&mut self) -> bool {
+        if self.len() < 2 {
+            return false;
+        }
+        self.hidden.insert(self.key());
+        self.entries.remove(self.current);
+        self.current %= self.len();
+        self.favourites_only &= self.has_favourites();
+        if !self.shown(self.current) {
+            self.next();
+        }
+        true
+    }
+
+    /// The keys of the favourite presets, for the favourites file.
+    pub fn favourites(&self) -> &BTreeSet<String> {
+        &self.favourites
+    }
+
+    /// The keys of the hidden presets, for the hidden file.
+    pub fn hidden(&self) -> &BTreeSet<String> {
+        &self.hidden
     }
 
     /// The number of presets.
@@ -195,6 +333,27 @@ mod tests {
         playlist.entries.iter().map(Entry::name).collect()
     }
 
+    /// The presets `names` in that order, as files in one folder.
+    fn listed(names: &[&str]) -> Playlist {
+        let folder = PathBuf::from("presets");
+        Playlist {
+            entries: names
+                .iter()
+                .map(|name| Entry::File(folder.join(format!("{name}.milk"))))
+                .collect(),
+            folder: Some(folder),
+            ..Playlist::new(None, false, 1)
+        }
+    }
+
+    fn keys(list: &[&str]) -> BTreeSet<String> {
+        list.iter().map(|key| key.to_string()).collect()
+    }
+
+    fn playing(playlist: &Playlist) -> String {
+        playlist.current().name()
+    }
+
     #[test]
     fn no_folder_plays_the_built_ins_in_their_order() {
         let playlist = Playlist::new(None, false, 1);
@@ -298,7 +457,7 @@ mod tests {
     fn an_empty_playlist_still_has_a_current_preset() {
         let mut playlist = Playlist {
             entries: Vec::new(),
-            current: 0,
+            ..Playlist::new(None, false, 1)
         };
         playlist.next();
         playlist.previous();
@@ -312,5 +471,107 @@ mod tests {
         scratch.file("inner/x.milk", "");
         std::os::unix::fs::symlink(&scratch.0, scratch.0.join("inner/back")).unwrap();
         assert_eq!(names(&Playlist::new(Some(&scratch.0), false, 1)), ["x"]);
+    }
+
+    #[test]
+    fn a_key_is_the_path_below_the_folder_or_the_built_in_name() {
+        let folder = Path::new("presets");
+        let file = Entry::File(folder.join("deep").join("Wave Pool.milk"));
+        assert_eq!(file.key(Some(folder)), "deep/Wave Pool.milk");
+        assert_eq!(
+            Entry::Builtin(&ALL[0]).key(Some(folder)),
+            format!("builtin:{}", ALL[0].name)
+        );
+    }
+
+    #[test]
+    fn hidden_presets_leave_the_list_and_unknown_keys_are_kept() {
+        let hidden = keys(&["b.milk", "other/x.milk"]);
+        let playlist = listed(&["a", "b", "c"]).with_marks(keys(&[]), hidden.clone());
+        assert_eq!(names(&playlist), ["a", "c"]);
+        assert_eq!(playlist.hidden(), &hidden);
+    }
+
+    #[test]
+    fn a_hidden_file_in_a_real_folder_does_not_play() {
+        let scratch = Scratch::new("hidden");
+        scratch.file("a.milk", "");
+        scratch.file("deep/b.milk", "");
+        let playlist =
+            Playlist::new(Some(&scratch.0), false, 1).with_marks(keys(&[]), keys(&["deep/b.milk"]));
+        assert_eq!(names(&playlist), ["a"]);
+    }
+
+    #[test]
+    fn a_favourite_is_marked_and_unmarked() {
+        let mut playlist = listed(&["a", "b"]);
+        playlist.toggle_favourite();
+        assert!(playlist.is_favourite());
+        assert_eq!(playlist.favourites(), &keys(&["a.milk"]));
+        playlist.next();
+        assert!(!playlist.is_favourite());
+        playlist.previous();
+        playlist.toggle_favourite();
+        assert!(playlist.favourites().is_empty());
+    }
+
+    #[test]
+    fn favourites_only_plays_the_favourites_around_the_ends() {
+        let mut playlist =
+            listed(&["a", "b", "c", "d"]).with_marks(keys(&["b.milk", "d.milk"]), keys(&[]));
+        assert!(playlist.toggle_favourites_only());
+        assert_eq!(playing(&playlist), "b");
+        assert_eq!(playlist.playing(), 2);
+        playlist.next();
+        assert_eq!(playing(&playlist), "d");
+        playlist.next();
+        assert_eq!(playing(&playlist), "b");
+        playlist.previous();
+        assert_eq!(playing(&playlist), "d");
+        assert!(playlist.toggle_favourites_only());
+        playlist.next();
+        assert_eq!(playing(&playlist), "a");
+    }
+
+    #[test]
+    fn favourites_only_needs_a_favourite_in_the_list() {
+        let mut playlist = listed(&["a", "b"]).with_marks(keys(&["elsewhere.milk"]), keys(&[]));
+        assert!(!playlist.toggle_favourites_only());
+        assert!(!playlist.favourites_only());
+    }
+
+    #[test]
+    fn without_a_favourite_left_all_presets_play_again() {
+        let mut playlist = listed(&["a", "b"]).with_marks(keys(&["a.milk"]), keys(&[]));
+        playlist.toggle_favourites_only();
+        playlist.toggle_favourite();
+        assert!(!playlist.favourites_only());
+        playlist.next();
+        assert_eq!(playing(&playlist), "b");
+    }
+
+    #[test]
+    fn hiding_moves_to_the_next_preset_and_the_last_one_stays() {
+        let mut playlist = listed(&["a", "b", "c"]);
+        playlist.previous();
+        assert!(playlist.hide());
+        assert_eq!(playing(&playlist), "a");
+        assert!(playlist.hide());
+        assert_eq!(playing(&playlist), "b");
+        assert!(!playlist.hide());
+        assert_eq!(names(&playlist), ["b"]);
+        assert_eq!(playlist.hidden(), &keys(&["a.milk", "c.milk"]));
+    }
+
+    #[test]
+    fn hiding_a_favourite_moves_to_the_next_favourite() {
+        let mut playlist =
+            listed(&["a", "b", "c", "d"]).with_marks(keys(&["a.milk", "d.milk"]), keys(&[]));
+        playlist.toggle_favourites_only();
+        assert!(playlist.hide());
+        assert_eq!(playing(&playlist), "d");
+        assert!(playlist.hide());
+        assert!(!playlist.favourites_only());
+        assert_eq!(playing(&playlist), "b");
     }
 }
