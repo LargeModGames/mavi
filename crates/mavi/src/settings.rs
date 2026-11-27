@@ -42,7 +42,7 @@ fn save_to(settings: &Settings, path: &Path) -> io::Result<()> {
 
 fn parse(text: &str) -> Settings {
     let mut settings = Settings::default();
-    for line in text.lines() {
+    for line in text.trim_start_matches('\u{feff}').lines() {
         let Some((key, value)) = line.split_once('=') else {
             continue;
         };
@@ -87,6 +87,11 @@ mod tests {
         let settings = parse("warning_accepted=true\nphotosensitive=true\n");
         assert!(settings.warning_accepted);
         assert!(settings.photosensitive);
+    }
+
+    #[test]
+    fn a_byte_order_mark_from_an_editor_is_ignored() {
+        assert!(parse("\u{feff}warning_accepted=true\n").warning_accepted);
     }
 
     #[test]
