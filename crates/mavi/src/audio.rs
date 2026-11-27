@@ -1,6 +1,7 @@
 //! Capture of the audio the computer plays.
 
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
@@ -15,6 +16,9 @@ pub struct Capture {
     source: String,
     channels: u8,
     sample_rate: u32,
+    failed: Arc<AtomicBool>,
+    /// For a loopback, the name of the default output device it captures.
+    default_output: Option<String>,
 }
 
 impl Capture {
@@ -53,6 +57,21 @@ impl Capture {
         self.sample_rate
     }
 
+    /// True when the stream failed, or when the default output changed after a loopback
+    /// of it opened; the caller then opens a new capture.
+    pub fn is_stale(&self) -> bool {
+        let now = self.default_output.as_ref().map(|_| {
+            cpal::default_host()
+                .default_output_device()
+                .map(|d| device_name(&d))
+        });
+        stale(
+            self.failed.load(Ordering::Relaxed),
+            self.default_output.as_deref(),
+            now.as_ref().map(|n| n.as_deref()),
+        )
+    }
+
     /// Replaces the contents of `out` with the interleaved samples in `[-1, 1]` captured
     /// since the last call.
     pub fn drain(&self, out: &mut Vec<f32>) {
@@ -67,8 +86,10 @@ impl Capture {
 fn open_loopback(host: &cpal::Host) -> Result<Capture, String> {
     let device = host.default_output_device().ok_or("no output device")?;
     let config = device.default_output_config().map_err(|e| e.to_string())?;
-    let source = format!("loopback: {}", device_name(&device));
-    start(&device, config, source)
+    let name = device_name(&device);
+    let mut capture = start(&device, config, format!("loopback: {name}"))?;
+    capture.default_output = Some(name);
+    Ok(capture)
 }
 
 #[cfg(target_os = "linux")]
@@ -160,19 +181,20 @@ fn start(
     let buffer = Arc::new(Mutex::new(Bounded::new(
         sample_rate as usize * usize::from(channels),
     )));
+    let failed = Arc::new(AtomicBool::new(false));
     let stream = match config.sample_format() {
-        SampleFormat::F32 => build::<f32>(device, &config, &buffer),
-        SampleFormat::F64 => build::<f64>(device, &config, &buffer),
-        SampleFormat::I8 => build::<i8>(device, &config, &buffer),
-        SampleFormat::I16 => build::<i16>(device, &config, &buffer),
-        SampleFormat::I24 => build::<I24>(device, &config, &buffer),
-        SampleFormat::I32 => build::<i32>(device, &config, &buffer),
-        SampleFormat::I64 => build::<i64>(device, &config, &buffer),
-        SampleFormat::U8 => build::<u8>(device, &config, &buffer),
-        SampleFormat::U16 => build::<u16>(device, &config, &buffer),
-        SampleFormat::U24 => build::<U24>(device, &config, &buffer),
-        SampleFormat::U32 => build::<u32>(device, &config, &buffer),
-        SampleFormat::U64 => build::<u64>(device, &config, &buffer),
+        SampleFormat::F32 => build::<f32>(device, &config, &buffer, &failed),
+        SampleFormat::F64 => build::<f64>(device, &config, &buffer, &failed),
+        SampleFormat::I8 => build::<i8>(device, &config, &buffer, &failed),
+        SampleFormat::I16 => build::<i16>(device, &config, &buffer, &failed),
+        SampleFormat::I24 => build::<I24>(device, &config, &buffer, &failed),
+        SampleFormat::I32 => build::<i32>(device, &config, &buffer, &failed),
+        SampleFormat::I64 => build::<i64>(device, &config, &buffer, &failed),
+        SampleFormat::U8 => build::<u8>(device, &config, &buffer, &failed),
+        SampleFormat::U16 => build::<u16>(device, &config, &buffer, &failed),
+        SampleFormat::U24 => build::<U24>(device, &config, &buffer, &failed),
+        SampleFormat::U32 => build::<u32>(device, &config, &buffer, &failed),
+        SampleFormat::U64 => build::<u64>(device, &config, &buffer, &failed),
         other => return Err(format!("unsupported sample format {other}")),
     }?;
     stream.play().map_err(|e| e.to_string())?;
@@ -182,6 +204,8 @@ fn start(
         source,
         channels,
         sample_rate,
+        failed,
+        default_output: None,
     })
 }
 
@@ -189,12 +213,14 @@ fn build<T>(
     device: &Device,
     config: &SupportedStreamConfig,
     buffer: &Arc<Mutex<Bounded>>,
+    failed: &Arc<AtomicBool>,
 ) -> Result<cpal::Stream, String>
 where
     T: SizedSample,
     f32: FromSample<T>,
 {
     let buffer = Arc::clone(buffer);
+    let failed = Arc::clone(failed);
     device
         .build_input_stream(
             config.config(),
@@ -203,10 +229,16 @@ where
                     buffer.push(data.iter().map(|&s| to_f32(s)));
                 }
             },
-            |_| {},
+            move |_| failed.store(true, Ordering::Relaxed),
             None,
         )
         .map_err(|e| e.to_string())
+}
+
+/// Whether a capture must open again: its stream failed, or it captures the default
+/// output `opened` and the default output is `now` another device (`Some(None)`: none).
+fn stale(failed: bool, opened: Option<&str>, now: Option<Option<&str>>) -> bool {
+    failed || matches!((opened, now), (Some(opened), Some(now)) if now != Some(opened))
 }
 
 fn to_f32<T: Sample>(sample: T) -> f32
@@ -306,6 +338,19 @@ mod tests {
         let mut out = Vec::new();
         buffer.drain_into(&mut out);
         assert_eq!(out, [2.0, 3.0]);
+    }
+
+    #[test]
+    fn a_failed_stream_is_stale() {
+        assert!(stale(true, None, None));
+        assert!(!stale(false, None, None));
+    }
+
+    #[test]
+    fn a_loopback_is_stale_when_the_default_output_changes_or_goes() {
+        assert!(!stale(false, Some("Speakers"), Some(Some("Speakers"))));
+        assert!(stale(false, Some("Speakers"), Some(Some("Headphones"))));
+        assert!(stale(false, Some("Speakers"), Some(None)));
     }
 
     #[test]

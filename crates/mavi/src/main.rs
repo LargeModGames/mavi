@@ -24,6 +24,15 @@ use settings::Settings;
 const SECONDS_PER_PRESET: f64 = 30.0;
 const BLEND_SECONDS: f64 = 3.0;
 const FRAME_TIME: Duration = Duration::from_micros(16_667);
+/// How often a failed, missing or outdated audio capture is opened again.
+const AUDIO_CHECK: Duration = Duration::from_secs(2);
+
+fn describe(capture: &Result<Capture, String>) -> String {
+    match capture {
+        Ok(capture) => capture.source().to_string(),
+        Err(e) => format!("no audio: {e}"),
+    }
+}
 
 const WARNING: &str = "\
 mavi plays MilkDrop presets, which may contain flashing lights, fast motion
@@ -304,10 +313,9 @@ fn play(
         switched: Instant::now(),
     };
     player.show(1, Transition::Cut);
-    let source = match &capture {
-        Ok(capture) => capture.source().to_string(),
-        Err(e) => format!("no audio: {e}"),
-    };
+    let mut capture = capture;
+    let mut source = describe(&capture);
+    let mut audio_checked = Instant::now();
 
     let started = Instant::now();
     let mut hold = false;
@@ -346,6 +354,13 @@ fn play(
         }
         if !hold && player.switched.elapsed().as_secs_f64() > SECONDS_PER_PRESET {
             player.step(1);
+        }
+        if audio_checked.elapsed() >= AUDIO_CHECK {
+            audio_checked = Instant::now();
+            if capture.as_ref().map_or(true, Capture::is_stale) {
+                capture = Capture::open();
+                source = describe(&capture);
+            }
         }
         if let Ok(capture) = &capture {
             capture.drain(&mut samples);
