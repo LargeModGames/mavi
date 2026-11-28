@@ -494,12 +494,12 @@ impl Player {
         }
     }
 
-    /// Blends to the next preset that a search for `query` finds and that loads; the
-    /// current preset stays when there is none.
+    /// Blends to the next other preset that a search for `query` finds and that loads;
+    /// the current preset stays when there is none.
     fn find(&mut self, query: &str) {
         let before = self.playlist.position();
         let again = |playlist: &mut Playlist| {
-            playlist.find(query);
+            playlist.find_except(query, before);
         };
         if self.playlist.find(query) && !self.try_show(again, Transition::Blend(BLEND_SECONDS)) {
             self.playlist.set_position(before);
@@ -1041,6 +1041,45 @@ mod tests {
         let found = search("gei", 3, Some("Geiss - Swirl"));
         let line = search_line(100, &found, false, Some("no match loads"));
         assert!(line.starts_with(" /gei_  no match loads "), "{line}");
+    }
+
+    #[test]
+    fn a_search_whose_other_matches_fail_to_load_keeps_the_current_preset() {
+        let nanos = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("mavi-find-{}-{nanos}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = |name: &str| dir.join(format!("{name}.milk"));
+        for name in ["swirl 1", "swirl 2", "swirl 3"] {
+            std::fs::write(file(name), tidewarp::presets::ALL[0].text).unwrap();
+        }
+        let mut playlist = Playlist::new(Some(&dir), false, 1);
+        while playlist.current().name() != "swirl 1" {
+            playlist.next();
+        }
+        let mut player = Player {
+            engine: Engine::new(Config::default()),
+            gpu: false,
+            playlist,
+            marks: marks::Store::default(),
+            loaded: None,
+            name: String::new(),
+            switched: Instant::now(),
+            textures: TextureFiles::scan(std::iter::empty()),
+            message: None,
+        };
+        player.show(1, Transition::Cut);
+        assert_eq!(player.name, "swirl 1");
+        std::fs::remove_file(file("swirl 2")).unwrap();
+        std::fs::remove_file(file("swirl 3")).unwrap();
+        let switched = player.switched;
+        player.find("swirl");
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(player.message(), Some("no match loads"));
+        assert_eq!(player.playlist.current().name(), "swirl 1");
+        assert_eq!(player.switched, switched);
     }
 
     #[test]

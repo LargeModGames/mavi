@@ -240,6 +240,13 @@ impl Playlist {
         self.seek(false, |playlist, index| playlist.matches(index, query))
     }
 
+    /// Like [`Playlist::find`], but passes the preset at `skipped` too.
+    pub fn find_except(&mut self, query: &str, skipped: usize) -> bool {
+        self.seek(false, |playlist, index| {
+            index != skipped && playlist.matches(index, query)
+        })
+    }
+
     /// Switches between all presets and the favourites only, and moves to a favourite
     /// when the current preset is none; false when there is no favourite to play.
     pub fn toggle_favourites_only(&mut self) -> bool {
