@@ -385,6 +385,24 @@ impl Search {
     }
 }
 
+/// Types into, erases from or closes the open search line.
+fn edit_search(search: &mut Option<Search>, edit: Command) {
+    match edit {
+        Command::Type(typed) => {
+            if let Some(search) = search {
+                search.query.push(typed);
+            }
+        }
+        Command::Erase => {
+            if let Some(search) = search {
+                search.query.pop();
+            }
+        }
+        Command::CloseSearch => *search = None,
+        _ => {}
+    }
+}
+
 /// The status line while the search is open: the query, then `note` or what the
 /// search finds. The key hint shortens, and then goes, when the query needs the room.
 fn search_line(width: usize, search: &Search, favourites_only: bool, note: Option<&str>) -> String {
@@ -668,23 +686,14 @@ fn play(
                     player.message = None;
                     search = Some(Search::default());
                 }
-                Some(Command::Type(typed)) => {
-                    if let Some(search) = &mut search {
-                        search.query.push(typed);
-                    }
-                }
-                // Backspace on an empty search closes it.
-                Some(Command::Erase) => {
-                    if search.as_mut().is_some_and(|s| s.query.pop().is_none()) {
-                        search = None;
-                    }
-                }
                 Some(Command::Find) => {
                     if let Some(search) = &search {
                         player.find(&search.query);
                     }
                 }
-                Some(Command::CloseSearch) => search = None,
+                Some(edit @ (Command::Type(_) | Command::Erase | Command::CloseSearch)) => {
+                    edit_search(&mut search, edit);
+                }
                 None => {}
             }
             if let Some(search) = &mut search {
@@ -917,6 +926,17 @@ mod tests {
         );
         assert_eq!(chord('A', KeyModifiers::SHIFT), Some(Command::Type('A')));
         assert_eq!(chord('c', KeyModifiers::CONTROL), Some(Command::Quit));
+    }
+
+    #[test]
+    fn backspace_on_an_empty_search_keeps_it_open_and_only_esc_closes_it() {
+        let mut open = Some(Search::default());
+        edit_search(&mut open, Command::Type('a'));
+        edit_search(&mut open, Command::Erase);
+        edit_search(&mut open, Command::Erase);
+        assert_eq!(open.as_ref().map(|s| s.query.as_str()), Some(""));
+        edit_search(&mut open, Command::CloseSearch);
+        assert!(open.is_none());
     }
 
     #[test]
