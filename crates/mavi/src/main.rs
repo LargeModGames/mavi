@@ -618,6 +618,9 @@ fn play(
         message: None,
     };
     player.show(1, Transition::Cut);
+    if player.playlist.every_hidden() {
+        player.say("every preset is hidden, so all of them play".to_string());
+    }
     let mut capture = capture;
     let mut source = describe(&capture);
     let mut audio_checked = Instant::now();

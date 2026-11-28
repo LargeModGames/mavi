@@ -73,6 +73,8 @@ pub struct Playlist {
     folder: Option<PathBuf>,
     favourites: BTreeSet<String>,
     hidden: BTreeSet<String>,
+    /// Every preset was hidden, so the hidden ones play.
+    every_hidden: bool,
     favourites_only: bool,
 }
 
@@ -95,22 +97,35 @@ impl Playlist {
             folder: folder.map(Path::to_path_buf),
             favourites: BTreeSet::new(),
             hidden: BTreeSet::new(),
+            every_hidden: false,
             favourites_only: false,
         }
     }
 
-    /// Takes the favourite and the hidden presets by key; the hidden ones leave the list.
+    /// Takes the favourite and the hidden presets by key; the hidden ones leave the list,
+    /// unless that would leave it empty.
     pub fn with_marks(
         mut self,
         favourites: BTreeSet<String>,
         hidden: BTreeSet<String>,
     ) -> Playlist {
         let folder = self.folder.as_deref();
-        self.entries
-            .retain(|entry| !hidden.contains(&entry.key(folder)));
+        self.every_hidden = self
+            .entries
+            .iter()
+            .all(|entry| hidden.contains(&entry.key(folder)));
+        if !self.every_hidden {
+            self.entries
+                .retain(|entry| !hidden.contains(&entry.key(folder)));
+        }
         self.favourites = favourites;
         self.hidden = hidden;
         self
+    }
+
+    /// Whether every preset was hidden, so that the hidden ones play.
+    pub fn every_hidden(&self) -> bool {
+        self.every_hidden
     }
 
     /// The preset playing now.
@@ -530,6 +545,23 @@ mod tests {
         let playlist = listed(&["a", "b", "c"]).with_marks(keys(&[]), hidden.clone());
         assert_eq!(names(&playlist), ["a", "c"]);
         assert_eq!(playlist.hidden(), &hidden);
+    }
+
+    #[test]
+    fn with_every_preset_hidden_the_whole_list_plays() {
+        let mut playlist = listed(&["a", "b"]).with_marks(keys(&[]), keys(&["a.milk", "b.milk"]));
+        assert!(playlist.every_hidden());
+        assert!(
+            !listed(&["a", "b"])
+                .with_marks(keys(&[]), keys(&["a.milk"]))
+                .every_hidden()
+        );
+        assert_eq!(names(&playlist), ["a", "b"]);
+        assert_eq!(playing(&playlist), "a");
+        playlist.next();
+        assert_eq!(playing(&playlist), "b");
+        playlist.previous();
+        assert_eq!(playing(&playlist), "a");
     }
 
     #[test]
