@@ -3,10 +3,11 @@
 **M**ilkdrop **A**udio **VI**sualizer: MilkDrop presets for any music, drawn in your
 terminal.
 
-mavi listens to the sound your computer plays and renders MilkDrop-format (`.milk`)
-presets, including MilkDrop 2 presets with pixel shaders, in your terminal: as real
-pixels where the terminal has the Kitty or Sixel image protocol, and as color blocks
-in any other truecolor terminal. It runs on the GPU through
+mavi listens to the sound your computer plays and renders MilkDrop-format presets
+(`.milk`, and MilkDrop 3 `.milk2` double presets), including MilkDrop 2 presets with
+pixel shaders, in your terminal: as real pixels where the terminal has the Kitty or
+Sixel image protocol, and as color blocks in any other truecolor terminal. It runs on
+the GPU through
 [tidewarp](https://github.com/LargeModGames/tidewarp).
 
 > **Photosensitivity warning.** MilkDrop presets may contain flashing lights and fast
@@ -27,7 +28,7 @@ On Linux, the build needs the ALSA and PipeWire headers and clang, for example
 
 ```bash
 mavi                      # tidewarp's built-in presets
-mavi path/to/presets      # every .milk file in a folder, in a shuffled order
+mavi path/to/presets      # every .milk and .milk2 file in a folder, in a shuffled order
 mavi --photosensitive     # start in the photosensitive mode
 mavi presets --textures path/to/textures   # also read texture images from a folder
 mavi --graphics blocks    # draw with color blocks, also where an image protocol works

@@ -18,7 +18,7 @@ pub enum Parsed {
 /// Settings for a run.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Args {
-    /// A folder of `.milk` presets, searched recursively. Without one, mavi plays its
+    /// A folder of `.milk` and `.milk2` presets, searched recursively. Without one, mavi plays its
     /// built-in presets.
     pub folder: Option<PathBuf>,
     /// Start in the photosensitive mode.
@@ -36,9 +36,9 @@ usage: mavi [--photosensitive] [--textures FOLDER]... [--graphics KIND] [preset 
 mavi plays MilkDrop presets to the music on your computer, in the terminal.
 
 Without a preset folder, mavi plays its built-in presets. A folder is searched
-for .milk files, also in its subfolders; folders whose name starts with _ are
-skipped. The images that presets sample (.jpg, .png, .tga) are found in the
-preset folder and in every --textures folder.
+for .milk and .milk2 files, also in its subfolders; folders whose name starts
+with _ are skipped. The images that presets sample (.jpg, .png, .tga) are found
+in the preset folder and in every --textures folder.
 
 options:
   --photosensitive   start in the photosensitive mode

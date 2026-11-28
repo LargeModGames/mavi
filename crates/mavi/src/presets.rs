@@ -10,13 +10,13 @@ use tidewarp::presets::{ALL, BuiltinPreset, SHADER};
 pub enum Entry {
     /// A preset that ships with tidewarp.
     Builtin(&'static BuiltinPreset),
-    /// A `.milk` file.
+    /// A `.milk` or `.milk2` file.
     File(PathBuf),
 }
 
 static FALLBACK: Entry = Entry::Builtin(&ALL[0]);
 
-/// Real presets are a few kilobytes; a larger `.milk` file is not read.
+/// Real presets are a few kilobytes; a larger preset file is not read.
 const MAX_PRESET_BYTES: u64 = 1 << 20;
 
 impl Entry {
@@ -79,7 +79,7 @@ pub struct Playlist {
 }
 
 impl Playlist {
-    /// The `.milk` files under `folder` (searched recursively) in a shuffled order set by
+    /// The `.milk` and `.milk2` files under `folder` (searched recursively) in a shuffled order set by
     /// `seed`, or tidewarp's built-in presets when there is no folder or it holds no
     /// presets. `gpu` adds the built-in shader presets.
     pub fn new(folder: Option<&Path>, gpu: bool, seed: u64) -> Playlist {
@@ -303,7 +303,7 @@ fn builtins(gpu: bool) -> Vec<Entry> {
     shader.iter().chain(ALL).map(Entry::Builtin).collect()
 }
 
-/// Every `.milk` file under `folder`.
+/// Every `.milk` and `.milk2` file under `folder`.
 fn milk_files(folder: &Path) -> Vec<PathBuf> {
     files_under(folder, is_milk)
 }
@@ -341,7 +341,7 @@ pub fn files_under(folder: &Path, keep: impl Fn(&Path) -> bool) -> Vec<PathBuf> 
 
 fn is_milk(path: &Path) -> bool {
     path.extension()
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("milk"))
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("milk") || ext.eq_ignore_ascii_case("milk2"))
 }
 
 /// Fisher-Yates with a splitmix64 stream.
@@ -450,10 +450,11 @@ mod tests {
         scratch.file("a.milk", "");
         scratch.file("deep/er/B.MILK", "");
         scratch.file("deep/c.Milk", "");
+        scratch.file("deep/d.milk2", "");
         scratch.file("deep/readme.txt", "");
         let mut found = names(&Playlist::new(Some(&scratch.0), true, 7));
         found.sort();
-        assert_eq!(found, ["B", "a", "c"]);
+        assert_eq!(found, ["B", "a", "c", "d"]);
     }
 
     #[test]
