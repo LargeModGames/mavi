@@ -287,6 +287,7 @@ const KEYS: &str =
     "n/p next/prev  space hold  / search  * fav  F favs only  x hide  f photosensitive  q quit";
 const KEYS_SHORT: &str = "n p space / * F x f q";
 const SEARCH_KEYS: &str = "enter next match  esc close";
+const SEARCH_KEYS_SHORT: &str = "enter esc";
 
 /// `count` with the word for one or for many.
 fn counted(count: usize, one: &str, many: &str) -> String {
@@ -377,7 +378,7 @@ impl Search {
 }
 
 /// The status line while the search is open: the query, then `note` or what the
-/// search finds.
+/// search finds. The key hint shortens, and then goes, when the query needs the room.
 fn search_line(width: usize, search: &Search, favourites_only: bool, note: Option<&str>) -> String {
     let scope = if favourites_only {
         " in favourites"
@@ -395,8 +396,21 @@ fn search_line(width: usize, search: &Search, favourites_only: bool, note: Optio
         (None, _, Some(next)) => format!("{count}{scope}  next: {next}"),
         (None, _, None) => format!("{count}{scope}, playing now"),
     };
-    let left = format!(" /{}_  {found}", search.query);
-    row(width, &left, SEARCH_KEYS)
+    let query = format!(" /{}_", search.query);
+    let hint = [SEARCH_KEYS, SEARCH_KEYS_SHORT, ""]
+        .into_iter()
+        .find(|keys| query.chars().count() <= room(width, keys));
+    match hint {
+        Some(keys) => row(width, &format!("{query}  {found}"), keys),
+        None => row(width, &query_tail(&search.query, room(width, "")), ""),
+    }
+}
+
+/// The end of `query` with the cursor in `room` columns.
+fn query_tail(query: &str, room: usize) -> String {
+    let skip = query.chars().count().saturating_sub(room.saturating_sub(4));
+    let tail: String = query.chars().skip(skip).collect();
+    format!(" /\u{2026}{tail}_")
 }
 
 /// The engine and the preset it plays.
@@ -954,6 +968,27 @@ mod tests {
             line.starts_with(" /_  9 presets  next: Sand Rose "),
             "{line}"
         );
+    }
+
+    #[test]
+    fn a_narrow_search_line_shortens_the_hint_before_the_query() {
+        let typed = search("a long query typed here", 2, Some("Swirl"));
+        let line = search_line(40, &typed, false, None);
+        assert!(line.starts_with(" /a long query typed here_"), "{line}");
+        assert!(line.ends_with(&format!("{SEARCH_KEYS_SHORT} ")), "{line}");
+        assert_eq!(line.chars().count(), 40);
+        let line = search_line(30, &typed, false, None);
+        assert!(line.starts_with(" /a long query typed here_"), "{line}");
+        assert_eq!(line.chars().count(), 30);
+    }
+
+    #[test]
+    fn a_query_longer_than_the_row_shows_its_tail() {
+        let query = format!("{}the end", "x".repeat(60));
+        let line = search_line(40, &search(&query, 0, None), false, None);
+        assert!(line.starts_with(" /\u{2026}"), "{line}");
+        assert!(line.contains("the end_"), "{line}");
+        assert_eq!(line.chars().count(), 40);
     }
 
     #[test]
