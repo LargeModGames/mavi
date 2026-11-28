@@ -30,6 +30,8 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project us
 - Favourite presets: `*` marks the current preset and `F` plays the favourites only.
   `x` hides a preset, so that it never plays again. Both lists are text files in the
   config folder.
+- The status line shows how many lines of the preset's code tidewarp skipped because
+  they do not compile, for example `[3 lines skipped]` after the preset name.
 
 ### Changed
 
