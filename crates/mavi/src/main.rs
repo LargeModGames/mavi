@@ -226,7 +226,7 @@ fn command(key: &KeyEvent, searching: bool) -> Option<Command> {
             KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => {
                 Some(Command::Quit)
             }
-            KeyCode::Char(typed) => Some(Command::Type(typed)),
+            KeyCode::Char(typed) if types_text(key.modifiers) => Some(Command::Type(typed)),
             KeyCode::Backspace => Some(Command::Erase),
             KeyCode::Enter => Some(Command::Find),
             KeyCode::Esc => Some(Command::CloseSearch),
@@ -247,6 +247,14 @@ fn command(key: &KeyEvent, searching: bool) -> Option<Command> {
         KeyCode::Char('/') => Some(Command::OpenSearch),
         _ => None,
     }
+}
+
+/// Whether a character key with `modifiers` types text: not with Ctrl or Alt alone,
+/// but with both, which is AltGr on Windows layouts.
+fn types_text(modifiers: KeyModifiers) -> bool {
+    let both = KeyModifiers::CONTROL | KeyModifiers::ALT;
+    let chord = modifiers & both;
+    chord.is_empty() || chord == both
 }
 
 /// Shows the photosensitivity warning until the user answers; false when they quit.
@@ -895,6 +903,20 @@ mod tests {
             assert_eq!(command(&key, true), Some(Command::Type(typed)));
         }
         assert_eq!(command(&press(KeyCode::Right), true), None);
+    }
+
+    #[test]
+    fn ctrl_or_alt_chords_are_not_typed_but_altgr_and_shift_are() {
+        let chord = |c, modifiers| command(&KeyEvent::new(KeyCode::Char(c), modifiers), true);
+        assert_eq!(chord('a', KeyModifiers::CONTROL), None);
+        assert_eq!(chord('a', KeyModifiers::ALT), None);
+        assert_eq!(chord('a', KeyModifiers::ALT | KeyModifiers::SHIFT), None);
+        assert_eq!(
+            chord('@', KeyModifiers::CONTROL | KeyModifiers::ALT),
+            Some(Command::Type('@'))
+        );
+        assert_eq!(chord('A', KeyModifiers::SHIFT), Some(Command::Type('A')));
+        assert_eq!(chord('c', KeyModifiers::CONTROL), Some(Command::Quit));
     }
 
     #[test]
