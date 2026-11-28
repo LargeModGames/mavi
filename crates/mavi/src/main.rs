@@ -404,6 +404,7 @@ struct Player {
     engine: Engine,
     gpu: bool,
     playlist: Playlist,
+    marks: marks::Store,
     loaded: Option<PresetId>,
     name: String,
     switched: Instant,
@@ -507,7 +508,10 @@ impl Player {
 
     fn toggle_favourite(&mut self) {
         self.playlist.toggle_favourite();
-        if let Err(e) = marks::save(marks::FAVOURITES, self.playlist.favourites()) {
+        if let Err(e) = self
+            .marks
+            .save(marks::FAVOURITES, self.playlist.favourites())
+        {
             self.say(format!("cannot save the favourites: {e}"));
         }
     }
@@ -536,7 +540,7 @@ impl Player {
             return;
         }
         self.show(1, Transition::Blend(BLEND_SECONDS));
-        match marks::save(marks::HIDDEN, self.playlist.hidden()) {
+        match self.marks.save(marks::HIDDEN, self.playlist.hidden()) {
             Ok(()) => self.say(format!("hidden: {name}")),
             Err(e) => self.say(format!("cannot save the hidden presets: {e}")),
         }
@@ -585,12 +589,14 @@ fn play(
     let seed = SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)
         .map_or(1, |d| d.as_nanos() as u64);
+    let mut store = marks::Store::new();
     let playlist = Playlist::new(args.folder.as_deref(), gpu, seed)
-        .with_marks(marks::load(marks::FAVOURITES), marks::load(marks::HIDDEN));
+        .with_marks(store.load(marks::FAVOURITES), store.load(marks::HIDDEN));
     let mut player = Player {
         engine,
         gpu,
         playlist,
+        marks: store,
         loaded: None,
         name: String::new(),
         switched: Instant::now(),
