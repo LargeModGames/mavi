@@ -308,6 +308,7 @@ fn title(
     favourites_only: bool,
     hold: bool,
     photosensitive: bool,
+    skipped: usize,
 ) -> String {
     let mut title = String::new();
     if favourite {
@@ -322,6 +323,12 @@ fn title(
         if on {
             title.push_str(mark);
         }
+    }
+    if skipped > 0 {
+        title.push_str(&format!(
+            "  [{}]",
+            counted(skipped, "line skipped", "lines skipped")
+        ));
     }
     title
 }
@@ -446,6 +453,8 @@ struct Player {
     marks: marks::Store,
     loaded: Option<PresetId>,
     name: String,
+    /// Statements of the current preset that tidewarp left out because they do not compile.
+    skipped: usize,
     switched: Instant,
     textures: TextureFolder,
     message: Option<(String, Instant)>,
@@ -466,6 +475,7 @@ impl Player {
                         let _ = self.engine.unload_preset(old);
                     }
                     self.name = entry.name();
+                    self.skipped = self.engine.skipped(id).len();
                     self.switched = Instant::now();
                     return true;
                 }
@@ -489,6 +499,7 @@ impl Player {
         };
         if !self.try_show(advance, transition) {
             self.name = "no preset loads".to_string();
+            self.skipped = 0;
             self.switched = Instant::now();
         }
     }
@@ -631,6 +642,7 @@ fn play(
         marks: store,
         loaded: None,
         name: String::new(),
+        skipped: 0,
         switched: Instant::now(),
         textures,
         message: None,
@@ -761,6 +773,7 @@ fn play(
                         player.playlist.favourites_only(),
                         hold,
                         settings.photosensitive,
+                        player.skipped,
                     )
                 },
                 str::to_string,
@@ -880,10 +893,14 @@ mod tests {
 
     #[test]
     fn the_title_marks_a_favourite_and_the_modes() {
-        assert_eq!(title("Dancer", false, false, false, false), "Dancer");
+        assert_eq!(title("Dancer", false, false, false, false, 0), "Dancer");
         assert_eq!(
-            title("Dancer", true, true, true, true),
-            "* Dancer  [favourites]  [held]  [photosensitive]"
+            title("Dancer", true, true, true, true, 3),
+            "* Dancer  [favourites]  [held]  [photosensitive]  [3 lines skipped]"
+        );
+        assert_eq!(
+            title("Dancer", false, false, false, false, 1),
+            "Dancer  [1 line skipped]"
         );
     }
 
@@ -1058,6 +1075,7 @@ mod tests {
             marks: marks::Store::default(),
             loaded: None,
             name: String::new(),
+            skipped: 0,
             switched: Instant::now(),
             textures: TextureFolder::scan(std::iter::empty::<PathBuf>()),
             message: None,
