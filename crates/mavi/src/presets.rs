@@ -311,7 +311,7 @@ fn milk_files(folder: &Path) -> Vec<PathBuf> {
 /// Every file under `folder` that `keep` accepts. Each directory is visited once, so
 /// symlink loops end, and directories whose name starts with `_` are skipped, as preset
 /// packs mark broken or unfinished presets that way.
-pub fn files_under(folder: &Path, keep: impl Fn(&Path) -> bool) -> Vec<PathBuf> {
+fn files_under(folder: &Path, keep: impl Fn(&Path) -> bool) -> Vec<PathBuf> {
     let mut files = Vec::new();
     let mut visited = HashSet::new();
     let mut pending = vec![folder.to_path_buf()];

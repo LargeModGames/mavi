@@ -7,7 +7,6 @@ mod marks;
 mod presets;
 mod screen;
 mod settings;
-mod textures;
 
 use std::io::{self, Write};
 use std::path::PathBuf;
@@ -26,7 +25,7 @@ use graphics::{Graphics, Support};
 use presets::Playlist;
 use screen::Frame;
 use settings::Settings;
-use textures::TextureFiles;
+use tidewarp::TextureFolder;
 
 /// Seconds before the next preset blends in, unless the preset is held.
 const SECONDS_PER_PRESET: f64 = 30.0;
@@ -448,7 +447,7 @@ struct Player {
     loaded: Option<PresetId>,
     name: String,
     switched: Instant,
-    textures: TextureFiles,
+    textures: TextureFolder,
     message: Option<(String, Instant)>,
 }
 
@@ -510,14 +509,7 @@ impl Player {
     /// Switches to a loaded preset with the textures it samples. The engine keeps them
     /// for the running preset only, so memory stays bounded by one or two presets.
     fn start(&mut self, id: PresetId, transition: Transition) -> bool {
-        let mut added = Vec::new();
-        for name in self.engine.textures_needed(id) {
-            if let Some(image) = self.textures.image(&name)
-                && self.engine.add_texture(&name, image).is_ok()
-            {
-                added.push(name);
-            }
-        }
+        let added = self.textures.add_needed(&mut self.engine, id);
         let switched = self.engine.switch_to(id, transition).is_ok();
         for name in &added {
             self.engine.remove_texture(name);
@@ -619,7 +611,7 @@ fn play(
         Ok(engine) => (engine, true),
         Err(_) => (Engine::new(config), false),
     };
-    let textures = TextureFiles::scan(
+    let textures = TextureFolder::scan(
         args.folder
             .iter()
             .chain(&args.textures)
@@ -1067,7 +1059,7 @@ mod tests {
             loaded: None,
             name: String::new(),
             switched: Instant::now(),
-            textures: TextureFiles::scan(std::iter::empty()),
+            textures: TextureFolder::scan(std::iter::empty::<PathBuf>()),
             message: None,
         };
         player.show(1, Transition::Cut);
