@@ -37,3 +37,5 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project us
 
 - The status line keeps the keys visible. A long preset name first takes the room of
   the key descriptions, and is cut after that.
+- tidewarp 0.3.1: a GPU that stops answering makes mavi fall back to the CPU instead of
+  hanging, and more presets look as in MilkDrop (shapes, motion vectors, `rand`, decay).
