@@ -323,21 +323,21 @@ fn room(width: usize, keys: &str) -> usize {
     width.saturating_sub(keys.chars().count() + 3)
 }
 
-/// The status line for `width` columns: the keys stay on the right, without their
-/// words when the title needs the room. When space runs out, the source goes first,
-/// then the frame rate, and then the title is cut.
+/// The status line for `width` columns: the keys stay on the right, with their words
+/// only when the title, the source and the frame rate fit beside them. When space runs
+/// out, the source goes next, then the frame rate, and then the title is cut.
 fn status_line(width: usize, title: &str, source: &str, fps: &str) -> String {
-    let keys = if title.chars().count() < room(width, KEYS) {
-        KEYS
-    } else {
-        KEYS_SHORT
-    };
-    let room = room(width, keys);
     let candidates = [
         format!(" {title}  |  {source}  |  {fps}"),
         format!(" {title}  |  {fps}"),
         format!(" {title}"),
     ];
+    let keys = if candidates[0].chars().count() <= room(width, KEYS) {
+        KEYS
+    } else {
+        KEYS_SHORT
+    };
+    let room = room(width, keys);
     let left = candidates
         .iter()
         .find(|c| c.chars().count() <= room)
@@ -781,7 +781,7 @@ mod tests {
 
     #[test]
     fn a_title_that_needs_the_room_takes_the_words_from_the_keys() {
-        let width = KEYS.chars().count() + 30;
+        let width = KEYS.chars().count() + 60;
         let short = status_line(width, &"x".repeat(20), "loopback: Speakers", "60 fps");
         assert!(short.ends_with(&format!("{KEYS} ")), "{short}");
         let long = "x".repeat(40);
@@ -806,7 +806,7 @@ mod tests {
         let all = status_line(keys + 60, "Dancer", "loopback: Speakers", "60 fps");
         assert!(all.contains("Speakers") && all.contains("60 fps"), "{all}");
         let no_source = status_line(
-            keys + 43,
+            70,
             "A longer preset name here",
             "loopback: Speakers",
             "60 fps",
@@ -815,6 +815,34 @@ mod tests {
             !no_source.contains("Speakers") && no_source.contains("60 fps"),
             "{no_source}"
         );
+    }
+
+    /// Which parts a status line shows: the key words, the whole title, the frame rate
+    /// and the source.
+    fn parts(line: &str, title: &str, source: &str) -> [bool; 4] {
+        [
+            line.contains(KEYS),
+            line.contains(title),
+            line.contains("60 fps"),
+            line.contains(source),
+        ]
+    }
+
+    #[test]
+    fn a_wider_window_never_shows_fewer_parts() {
+        let source = "loopback: Speakers (Realtek(R) Audio)";
+        for title in ["Dancer", &"x".repeat(20), &"y".repeat(45)] {
+            let mut shown = [false; 4];
+            for width in 60..=200 {
+                let line = status_line(width, title, source, "60 fps");
+                let now = parts(&line, title, source);
+                for (before, after) in shown.iter().zip(now) {
+                    assert!(after || !before, "width {width}: {line}");
+                }
+                shown = now;
+            }
+            assert_eq!(shown, [true; 4], "{title}");
+        }
     }
 
     #[test]
