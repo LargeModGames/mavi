@@ -4,7 +4,7 @@ All notable changes to this project are documented in this file. The format is b
 on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.1.0] - unreleased
+## [0.1.0] - 2026-11-29
 
 The first release.
 
@@ -20,7 +20,7 @@ The first release.
   a new preset blends in every 30 seconds.
 - A photosensitivity warning on first start and a photosensitive mode, remembered in
   a settings file in the config folder.
-- On the GPU through tidewarp 0.3.1, with a fall back to the CPU when no GPU opens, the
+- On the GPU through tidewarp 0.4.0, with a fall back to the CPU when no GPU opens, the
   GPU fails or the GPU stops answering.
 - Disk textures: presets that sample images by name get them from the preset folder and
   from `--textures` folders (`.jpg`, `.jpeg`, `.jfif`, `.png`, `.tga`). Folders whose
