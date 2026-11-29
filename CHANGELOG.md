@@ -15,7 +15,8 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project us
 
 - mavi keeps its files in `~/.config/mavi` on every system, or in the `mavi` folder of
   `XDG_CONFIG_HOME` when that is an absolute path. The settings, the favourites and the
-  hidden list of 0.1.0 are copied there from the system's config directory once.
+  hidden list of 0.1.0 are copied there from the system's config directory when the
+  folder does not have them.
 
 ## [0.1.0] - 2026-11-29
 

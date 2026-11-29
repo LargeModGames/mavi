@@ -44,8 +44,21 @@ pub fn presets_folder() -> Option<PathBuf> {
     folder().map(|dir| dir.join("presets"))
 }
 
-/// Creates mavi's folder with its `presets` folder. A new folder gets the files that
-/// mavi 0.1.0 kept in the system's config directory.
+/// The presets folder as the status line names it, with `~` for the home folder.
+pub fn presets_label() -> String {
+    let Some(folder) = presets_folder() else {
+        return "~/.config/mavi/presets".to_string();
+    };
+    let below_home =
+        dirs::home_dir().and_then(|home| folder.strip_prefix(home).ok().map(Path::to_owned));
+    match below_home {
+        Some(rest) => format!("~/{}", rest.to_string_lossy().replace('\\', "/")),
+        None => folder.to_string_lossy().into_owned(),
+    }
+}
+
+/// Creates mavi's folder with its `presets` folder, and copies each file that mavi
+/// 0.1.0 kept in the system's config directory and that the folder does not have yet.
 pub fn prepare() {
     if let (Some(new), Some(old)) = (folder(), dirs::config_dir()) {
         prepare_in(&new, &old.join("mavi"));
@@ -53,8 +66,7 @@ pub fn prepare() {
 }
 
 fn prepare_in(new: &Path, old: &Path) {
-    let fresh = !new.exists();
-    if std::fs::create_dir_all(new.join("presets")).is_err() || !fresh || old == new {
+    if std::fs::create_dir_all(new.join("presets")).is_err() || old == new {
         return;
     }
     for name in [
@@ -62,7 +74,9 @@ fn prepare_in(new: &Path, old: &Path) {
         crate::marks::FAVOURITES,
         crate::marks::HIDDEN,
     ] {
-        let _ = std::fs::copy(old.join(name), new.join(name));
+        if !new.join(name).exists() {
+            let _ = std::fs::copy(old.join(name), new.join(name));
+        }
     }
 }
 
@@ -143,10 +157,11 @@ mod tests {
     }
 
     #[test]
-    fn a_new_folder_gets_presets_and_the_files_of_the_old_folder_once() {
+    fn the_folder_gets_presets_and_each_file_of_the_old_folder_that_it_lacks() {
         let dir = scratch_dir("prepare");
         let (old, new) = (dir.join("old"), dir.join("new"));
         std::fs::create_dir_all(&old).unwrap();
+        std::fs::create_dir_all(new.join("presets")).unwrap();
         std::fs::write(
             old.join("settings.txt"),
             "photosensitive=true

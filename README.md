@@ -54,7 +54,8 @@ mavi --graphics blocks    # draw with color blocks, also where an image protocol
 | `-V`, `--version` | print the version |
 
 Without a preset folder, mavi plays the presets in `~/.config/mavi/presets`, a folder it
-creates at its first start, on Windows and macOS too. When no `.milk` or `.milk2` file is
+creates at its first start, on Windows and macOS too (`XDG_CONFIG_HOME` moves it, as it
+moves the settings). When no `.milk` or `.milk2` file is
 found, mavi plays tidewarp's built-in presets and says so on the status line. Folders whose name
 starts with `_` are skipped, as packs keep broken presets there.
 

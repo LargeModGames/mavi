@@ -35,8 +35,9 @@ usage: mavi [--photosensitive] [--textures FOLDER]... [--graphics KIND] [preset 
 
 mavi plays MilkDrop presets to the music on your computer, in the terminal.
 
-Without a preset folder, mavi plays the presets in ~/.config/mavi/presets, and
-its built-in presets when that folder has none. A folder is searched for .milk
+Without a preset folder, mavi plays the presets in ~/.config/mavi/presets (below
+XDG_CONFIG_HOME when that is set), and its built-in presets when that folder
+has none. A folder is searched for .milk
 and .milk2 files, also in its subfolders; folders whose name starts with _ are
 skipped. The images that presets sample (.jpg, .png, .tga) are found
 in the preset folder and in every --textures folder.
