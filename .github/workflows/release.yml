@@ -44,7 +44,7 @@ jobs:
         if: runner.os != 'Windows'
         shell: bash
         run: |
-          cp target/${{ matrix.target }}/release/mavi README.md LICENSE .
+          cp target/${{ matrix.target }}/release/mavi .
           tar czf mavi-${{ matrix.target }}.tar.gz mavi README.md LICENSE
       - name: Package (Windows)
         if: runner.os == 'Windows'
