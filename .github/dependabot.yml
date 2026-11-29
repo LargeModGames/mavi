@@ -1,0 +1,46 @@
+version: 2
+updates:
+  - package-ecosystem: "cargo"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "09:00"
+      timezone: "Europe/Amsterdam"
+    commit-message:
+      prefix: "chore(deps)"
+    labels:
+      - "dependencies"
+      - "rust"
+    assignees:
+      - "LargeModGames"
+    open-pull-requests-limit: 10
+    groups:
+      # tidewarp and tidewarp-term share one version and move together.
+      tidewarp:
+        patterns:
+          - "tidewarp*"
+      rust-minor-updates:
+        update-types:
+          - "minor"
+          - "patch"
+        exclude-patterns:
+          - "tidewarp*"
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "09:00"
+      timezone: "Europe/Amsterdam"
+    commit-message:
+      prefix: "chore(ci)"
+    labels:
+      - "dependencies"
+      - "ci"
+    assignees:
+      - "LargeModGames"
+    groups:
+      actions:
+        patterns:
+          - "*"
