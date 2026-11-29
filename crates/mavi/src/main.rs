@@ -65,7 +65,7 @@ fn main() {
     let arguments = std::env::args_os()
         .skip(1)
         .map(|a| a.to_string_lossy().into_owned());
-    let args = match args::parse(arguments) {
+    let mut args = match args::parse(arguments) {
         Ok(Parsed::Run(args)) => args,
         Ok(Parsed::Help) => {
             print!("{}", args::HELP);
@@ -80,6 +80,10 @@ fn main() {
             std::process::exit(2);
         }
     };
+    settings::prepare();
+    if args.folder.is_none() {
+        args.folder = settings::presets_folder();
+    }
     let mut settings = Settings::load();
     if args.photosensitive {
         settings.photosensitive = true;
@@ -452,7 +456,7 @@ fn preset_hint(folder_given: bool) -> &'static str {
     if folder_given {
         "no .milk/.milk2 files in that folder: built-ins play"
     } else {
-        "built-ins only: run mavi FOLDER for .milk/.milk2 files"
+        "built-ins only: put presets in ~/.config/mavi/presets"
     }
 }
 
@@ -665,7 +669,8 @@ fn play(
     };
     player.show(1, Transition::Cut);
     if player.playlist.builtin_only() {
-        player.say_for(preset_hint(args.folder.is_some()).to_string(), HINT_TIME);
+        let given = args.folder != settings::presets_folder();
+        player.say_for(preset_hint(given).to_string(), HINT_TIME);
     }
     if player.playlist.every_hidden() {
         player.say("every preset is hidden, so all of them play".to_string());
