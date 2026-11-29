@@ -26,6 +26,9 @@ be on the [GitHub Releases](https://github.com/LargeModGames/mavi/releases) page
 the first release is published. The Linux binary needs glibc 2.39 or newer (Ubuntu 24.04,
 Debian 13). `cargo install` needs PipeWire 0.3.53 or newer, so it also builds on Debian 12
 but not on Ubuntu 22.04. On a Mac, the binary and `cargo install` need macOS 14.2 or newer.
+The macOS binary is not notarized: when macOS blocks it after a browser download, run
+`xattr -d com.apple.quarantine mavi` once, or allow it under System Settings, Privacy &
+Security.
 
 On Linux, mavi needs the ALSA and PipeWire libraries at runtime. To build it, also
 install their headers and clang, for example
