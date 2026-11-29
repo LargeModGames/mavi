@@ -65,7 +65,7 @@ fn main() {
     let arguments = std::env::args_os()
         .skip(1)
         .map(|a| a.to_string_lossy().into_owned());
-    let args = match args::parse(arguments) {
+    let mut args = match args::parse(arguments) {
         Ok(Parsed::Run(args)) => args,
         Ok(Parsed::Help) => {
             print!("{}", args::HELP);
@@ -80,6 +80,10 @@ fn main() {
             std::process::exit(2);
         }
     };
+    settings::prepare();
+    if args.folder.is_none() {
+        args.folder = settings::presets_folder();
+    }
     let mut settings = Settings::load();
     if args.photosensitive {
         settings.photosensitive = true;
@@ -448,11 +452,11 @@ fn query_tail(query: &str, room: usize) -> String {
 }
 
 /// The status line hint when no preset file was found, with or without a preset folder.
-fn preset_hint(folder_given: bool) -> &'static str {
+fn preset_hint(folder_given: bool, presets: &str) -> String {
     if folder_given {
-        "no .milk/.milk2 files in that folder: built-ins play"
+        "no .milk/.milk2 files in that folder: built-ins play".to_string()
     } else {
-        "built-ins only: run mavi FOLDER for .milk/.milk2 files"
+        format!("built-ins only: put presets in {presets}")
     }
 }
 
@@ -665,7 +669,8 @@ fn play(
     };
     player.show(1, Transition::Cut);
     if player.playlist.builtin_only() {
-        player.say_for(preset_hint(args.folder.is_some()).to_string(), HINT_TIME);
+        let given = args.folder != settings::presets_folder();
+        player.say_for(preset_hint(given, &settings::presets_label()), HINT_TIME);
     }
     if player.playlist.every_hidden() {
         player.say("every preset is hidden, so all of them play".to_string());
@@ -1114,9 +1119,9 @@ mod tests {
     #[test]
     fn the_preset_hints_fit_uncut_in_80_columns() {
         for folder_given in [false, true] {
-            let hint = preset_hint(folder_given);
-            let line = status_line(80, hint, "loopback: Speakers", "60 fps");
-            assert!(line.contains(hint), "{line}");
+            let hint = preset_hint(folder_given, "~/.config/mavi/presets");
+            let line = status_line(80, &hint, "loopback: Speakers", "60 fps");
+            assert!(line.contains(&hint), "{line}");
         }
     }
 

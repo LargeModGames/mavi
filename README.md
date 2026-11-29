@@ -37,7 +37,7 @@ install their headers and clang, for example
 ## Use
 
 ```bash
-mavi                      # tidewarp's built-in presets
+mavi                      # the presets in ~/.config/mavi/presets, or the built-in ones
 mavi path/to/presets      # every .milk and .milk2 file in a folder, in a shuffled order
 mavi --photosensitive     # start in the photosensitive mode
 mavi presets --textures path/to/textures   # also read texture images from a folder
@@ -53,8 +53,10 @@ mavi --graphics blocks    # draw with color blocks, also where an image protocol
 | `-h`, `--help` | print the help |
 | `-V`, `--version` | print the version |
 
-Without a preset folder, or with a folder that holds no `.milk` or `.milk2` file, mavi
-plays tidewarp's built-in presets and says so on the status line. Folders whose name
+Without a preset folder, mavi plays the presets in `~/.config/mavi/presets`, a folder it
+creates at its first start, on Windows and macOS too (`XDG_CONFIG_HOME` moves it, as it
+moves the settings). When no `.milk` or `.milk2` file is
+found, mavi plays tidewarp's built-in presets and says so on the status line. Folders whose name
 starts with `_` are skipped, as packs keep broken presets there.
 
 Presets that sample images by name (`sampler_clouds`, `sampler_rand00`) get them from
@@ -75,7 +77,8 @@ grey surface.
 | `q`, `Esc`, `Ctrl+C` | quit (in the search, only `Ctrl+C`) |
 
 The settings, the favourite and the hidden presets are kept in `settings.txt`,
-`favourites.txt` and `hidden.txt`, in the mavi folder in your config directory. Each
+`favourites.txt` and `hidden.txt`, in `~/.config/mavi` (or in the `mavi` folder of
+`XDG_CONFIG_HOME` when that is set). Each
 line of the two lists is one preset: its path below the preset folder, or `builtin:`
 and the name for a built-in preset. To play a hidden preset again, remove its line.
 
@@ -120,7 +123,8 @@ Inside tmux and screen mavi does not ask for Kitty graphics.
 
 mavi ships only tidewarp's few built-in presets, because almost no preset pack has a
 licence that permits redistribution. The first two packs below are free downloads from
-their own pages. Download one, extract it and give mavi its folder:
+their own pages. Download one, extract it into `~/.config/mavi/presets` for a plain `mavi`, or give mavi
+its folder:
 
 - [Ryan Geiss's favorites](https://www.geisswerks.com/milkdrop/): the favorite presets
   of MilkDrop's author, about 1,300 of them, with the textures they need. Start here:

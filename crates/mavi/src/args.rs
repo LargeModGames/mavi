@@ -35,9 +35,11 @@ usage: mavi [--photosensitive] [--textures FOLDER]... [--graphics KIND] [preset 
 
 mavi plays MilkDrop presets to the music on your computer, in the terminal.
 
-Without a preset folder, mavi plays its built-in presets. A folder is searched
-for .milk and .milk2 files, also in its subfolders; folders whose name starts
-with _ are skipped. The images that presets sample (.jpg, .png, .tga) are found
+Without a preset folder, mavi plays the presets in ~/.config/mavi/presets (below
+XDG_CONFIG_HOME when that is set), and its built-in presets when that folder
+has none. A folder is searched for .milk
+and .milk2 files, also in its subfolders; folders whose name starts with _ are
+skipped. The images that presets sample (.jpg, .png, .tga) are found
 in the preset folder and in every --textures folder.
 
 options:
@@ -60,9 +62,9 @@ keys:
   f                  photosensitive mode on or off
   q, Esc             quit
 
-The settings file is settings.txt in the mavi folder in your config directory.
-The favourite and the hidden presets are in favourites.txt and hidden.txt in
-the same folder, one preset per line.
+The settings file is settings.txt in ~/.config/mavi (or in the mavi folder of
+XDG_CONFIG_HOME). The favourite and the hidden presets are in favourites.txt
+and hidden.txt in the same folder, one preset per line.
 
 MilkDrop presets may contain flashing lights, fast motion and patterns. The
 photosensitive mode lowers the risk of a seizure, but it does not remove it.
@@ -205,7 +207,7 @@ mod tests {
             "favourites only",
             "hidden.txt",
             "Esc",
-            "the mavi folder in your config directory",
+            "~/.config/mavi/presets",
         ] {
             assert!(HELP.contains(text), "{text}");
         }

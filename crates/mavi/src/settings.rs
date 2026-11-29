@@ -1,5 +1,6 @@
-//! The small settings file in the user's config folder.
+//! mavi's folder and the small settings file in it.
 
+use std::ffi::OsString;
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -25,9 +26,58 @@ impl Settings {
     }
 }
 
-/// mavi's folder in the user's config directory.
+/// mavi's folder: `$XDG_CONFIG_HOME/mavi`, or `~/.config/mavi` on every system.
 pub fn folder() -> Option<PathBuf> {
-    dirs::config_dir().map(|dir| dir.join("mavi"))
+    folder_from(std::env::var_os("XDG_CONFIG_HOME"), dirs::home_dir())
+}
+
+fn folder_from(xdg: Option<OsString>, home: Option<PathBuf>) -> Option<PathBuf> {
+    let base = xdg
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .or_else(|| home.map(|home| home.join(".config")))?;
+    Some(base.join("mavi"))
+}
+
+/// The folder that plays when no preset folder is given.
+pub fn presets_folder() -> Option<PathBuf> {
+    folder().map(|dir| dir.join("presets"))
+}
+
+/// The presets folder as the status line names it, with `~` for the home folder.
+pub fn presets_label() -> String {
+    let Some(folder) = presets_folder() else {
+        return "~/.config/mavi/presets".to_string();
+    };
+    let below_home =
+        dirs::home_dir().and_then(|home| folder.strip_prefix(home).ok().map(Path::to_owned));
+    match below_home {
+        Some(rest) => format!("~/{}", rest.to_string_lossy().replace('\\', "/")),
+        None => folder.to_string_lossy().into_owned(),
+    }
+}
+
+/// Creates mavi's folder with its `presets` folder, and copies each file that mavi
+/// 0.1.0 kept in the system's config directory and that the folder does not have yet.
+pub fn prepare() {
+    if let (Some(new), Some(old)) = (folder(), dirs::config_dir()) {
+        prepare_in(&new, &old.join("mavi"));
+    }
+}
+
+fn prepare_in(new: &Path, old: &Path) {
+    if std::fs::create_dir_all(new.join("presets")).is_err() || old == new {
+        return;
+    }
+    for name in [
+        "settings.txt",
+        crate::marks::FAVOURITES,
+        crate::marks::HIDDEN,
+    ] {
+        if !new.join(name).exists() {
+            let _ = std::fs::copy(old.join(name), new.join(name));
+        }
+    }
 }
 
 fn file() -> Option<PathBuf> {
@@ -85,6 +135,52 @@ mod tests {
             "mavi-settings-{name}-{}-{nanos}",
             std::process::id()
         ))
+    }
+
+    #[test]
+    fn the_folder_is_in_dot_config_unless_xdg_config_home_is_an_absolute_path() {
+        let home = std::env::temp_dir().join("home");
+        let xdg = std::env::temp_dir().join("xdg");
+        assert_eq!(
+            folder_from(None, Some(home.clone())),
+            Some(home.join(".config").join("mavi"))
+        );
+        assert_eq!(
+            folder_from(Some(xdg.clone().into()), Some(home.clone())),
+            Some(xdg.join("mavi"))
+        );
+        assert_eq!(
+            folder_from(Some("relative".into()), Some(home.clone())),
+            Some(home.join(".config").join("mavi"))
+        );
+        assert_eq!(folder_from(None, None), None);
+    }
+
+    #[test]
+    fn the_folder_gets_presets_and_each_file_of_the_old_folder_that_it_lacks() {
+        let dir = scratch_dir("prepare");
+        let (old, new) = (dir.join("old"), dir.join("new"));
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::create_dir_all(new.join("presets")).unwrap();
+        std::fs::write(
+            old.join("settings.txt"),
+            "photosensitive=true
+",
+        )
+        .unwrap();
+        prepare_in(&new, &old);
+        assert!(new.join("presets").is_dir());
+        assert!(load_from(&new.join("settings.txt")).photosensitive);
+
+        std::fs::write(
+            old.join("settings.txt"),
+            "photosensitive=false
+",
+        )
+        .unwrap();
+        prepare_in(&new, &old);
+        assert!(load_from(&new.join("settings.txt")).photosensitive);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
