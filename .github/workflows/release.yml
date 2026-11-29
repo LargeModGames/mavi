@@ -104,7 +104,7 @@ jobs:
           body: |
             **Install:** `cargo install mavi --locked`, or download the archive for your system below.
 
-            The Linux archive needs glibc 2.39 or newer (Ubuntu 24.04, Debian 13) and the ALSA and PipeWire libraries at runtime; on an older system use `cargo install`. macOS captures the default input device: route the music to a loopback device such as BlackHole.
+            The Linux archive needs glibc 2.39 or newer (Ubuntu 24.04, Debian 13) and the ALSA and PipeWire libraries at runtime. `cargo install` needs PipeWire 0.3.53 or newer, so it also builds on Debian 12 but not on Ubuntu 22.04. macOS captures the default input device: route the music to a loopback device such as BlackHole.
 
             **Verify a download:** `sha256sum -c --ignore-missing SHA256SUMS`.
 

@@ -24,7 +24,8 @@ cargo install mavi --locked
 Prebuilt binaries for Windows, macOS (Apple Silicon and Intel) and Linux (x86_64) will
 be on the [GitHub Releases](https://github.com/LargeModGames/mavi/releases) page once
 the first release is published. The Linux binary needs glibc 2.39 or newer (Ubuntu 24.04,
-Debian 13); on an older system use `cargo install`.
+Debian 13). `cargo install` needs PipeWire 0.3.53 or newer, so it also builds on Debian 12
+but not on Ubuntu 22.04.
 
 On Linux, mavi needs the ALSA and PipeWire libraries at runtime. To build it, also
 install their headers and clang, for example
