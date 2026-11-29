@@ -21,12 +21,6 @@ the GPU through
 cargo install mavi --locked
 ```
 
-Until 0.1.0 is on crates.io, install from the repository:
-
-```bash
-cargo install --git https://github.com/LargeModGames/mavi --locked
-```
-
 Prebuilt binaries for Windows, macOS (Apple Silicon and Intel) and Linux (x86_64) will
 be on the [GitHub Releases](https://github.com/LargeModGames/mavi/releases) page once
 the first release is published. The Linux binary needs glibc 2.39 or newer (Ubuntu 24.04,
