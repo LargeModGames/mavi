@@ -32,6 +32,8 @@ const SECONDS_PER_PRESET: f64 = 30.0;
 const BLEND_SECONDS: f64 = 3.0;
 /// How long a message stays on the status line.
 const MESSAGE_TIME: Duration = Duration::from_secs(3);
+/// How long the hint about a preset folder stays on the status line.
+const HINT_TIME: Duration = Duration::from_secs(15);
 const FRAME_TIME: Duration = Duration::from_micros(16_667);
 /// How often a failed, missing or outdated audio capture is opened again.
 const AUDIO_CHECK: Duration = Duration::from_secs(2);
@@ -445,6 +447,15 @@ fn query_tail(query: &str, room: usize) -> String {
     format!(" /\u{2026}{tail}_")
 }
 
+/// The status line hint when no preset file was found, with or without a preset folder.
+fn preset_hint(folder_given: bool) -> &'static str {
+    if folder_given {
+        "no .milk/.milk2 files in that folder: built-ins play"
+    } else {
+        "built-ins only: run mavi FOLDER for .milk/.milk2 files"
+    }
+}
+
 /// The engine and the preset it plays.
 struct Player {
     engine: Engine,
@@ -457,6 +468,7 @@ struct Player {
     skipped: usize,
     switched: Instant,
     textures: TextureFolder,
+    /// A message for the status line and the moment it goes.
     message: Option<(String, Instant)>,
 }
 
@@ -539,13 +551,17 @@ impl Player {
 
     /// Shows `text` on the status line for [`MESSAGE_TIME`].
     fn say(&mut self, text: String) {
-        self.message = Some((text, Instant::now()));
+        self.say_for(text, MESSAGE_TIME);
+    }
+
+    fn say_for(&mut self, text: String, time: Duration) {
+        self.message = Some((text, Instant::now() + time));
     }
 
     fn message(&self) -> Option<&str> {
         self.message
             .as_ref()
-            .filter(|(_, said)| said.elapsed() < MESSAGE_TIME)
+            .filter(|(_, until)| Instant::now() < *until)
             .map(|(text, _)| text.as_str())
     }
 
@@ -648,6 +664,9 @@ fn play(
         message: None,
     };
     player.show(1, Transition::Cut);
+    if player.playlist.builtin_only() {
+        player.say_for(preset_hint(args.folder.is_some()).to_string(), HINT_TIME);
+    }
     if player.playlist.every_hidden() {
         player.say("every preset is hidden, so all of them play".to_string());
     }
@@ -1090,6 +1109,15 @@ mod tests {
         assert_eq!(player.message(), Some("no match loads"));
         assert_eq!(player.playlist.current().name(), "swirl 1");
         assert_eq!(player.switched, switched);
+    }
+
+    #[test]
+    fn the_preset_hints_fit_uncut_in_80_columns() {
+        for folder_given in [false, true] {
+            let hint = preset_hint(folder_given);
+            let line = status_line(80, hint, "loopback: Speakers", "60 fps");
+            assert!(line.contains(hint), "{line}");
+        }
     }
 
     #[test]

@@ -286,6 +286,13 @@ impl Playlist {
         &self.hidden
     }
 
+    /// Whether only tidewarp's built-in presets play, as no preset file was found.
+    pub fn builtin_only(&self) -> bool {
+        self.entries
+            .iter()
+            .all(|entry| matches!(entry, Entry::Builtin(_)))
+    }
+
     /// The number of presets.
     pub fn len(&self) -> usize {
         self.entries.len()
@@ -441,7 +448,17 @@ mod tests {
     fn a_folder_without_presets_falls_back_to_the_built_ins() {
         let scratch = Scratch::new("empty");
         scratch.file("notes.txt", "not a preset");
-        assert_eq!(Playlist::new(Some(&scratch.0), false, 1).len(), ALL.len());
+        let playlist = Playlist::new(Some(&scratch.0), false, 1);
+        assert_eq!(playlist.len(), ALL.len());
+        assert!(playlist.builtin_only());
+    }
+
+    #[test]
+    fn a_folder_with_a_preset_is_not_builtin_only() {
+        let scratch = Scratch::new("one");
+        scratch.file("a.milk2", "");
+        assert!(!Playlist::new(Some(&scratch.0), true, 1).builtin_only());
+        assert!(Playlist::new(None, true, 1).builtin_only());
     }
 
     #[test]
