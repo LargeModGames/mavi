@@ -461,6 +461,14 @@ fn preset_hint(folder_given: bool, presets: &str) -> String {
     }
 }
 
+/// A new seed for each run, so rand() and the random textures roll again, as in
+/// MilkDrop. The engine mixes each load into it, so a preset loaded again rolls too.
+fn run_seed() -> u64 {
+    SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map_or(1, |d| d.as_nanos() as u64)
+}
+
 /// The engine and the preset it plays.
 struct Player {
     engine: Engine,
@@ -633,10 +641,12 @@ fn play(
     let (mut cols, mut rows) = terminal::size()?;
     let mut cell = display.cell;
     let mut size = graphics::image_size(display.mode, (cols, rows), cell);
+    let seed = run_seed();
     let config = Config {
         width: size.width,
         height: size.height,
         comfort: comfort(settings),
+        seed,
         ..Config::default()
     };
     let (mut engine, gpu) = match Engine::with_gpu(config.clone()) {
@@ -650,9 +660,6 @@ fn play(
             .map(PathBuf::as_path),
     );
     engine.set_texture_names(textures.names());
-    let seed = SystemTime::now()
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .map_or(1, |d| d.as_nanos() as u64);
     let mut store = marks::Store::new();
     let playlist = Playlist::new(args.folder.as_deref(), gpu, seed)
         .with_marks(store.load(marks::FAVOURITES), store.load(marks::HIDDEN));
@@ -1160,6 +1167,33 @@ mod tests {
         let start = Instant::now();
         let stalled = start + Duration::from_millis(100);
         assert_eq!(next_deadline(start, stalled), stalled);
+    }
+
+    /// The first frame of a preset that takes its border color from rand().
+    fn first_frame(seed: u64) -> Vec<u8> {
+        let preset = "[preset00]\nfDecay=0\nob_size=0.5\nob_a=1\n\
+            per_frame_1=ob_r=rand(1000)/1000; ob_g=rand(1000)/1000; ob_b=rand(1000)/1000;\n";
+        let mut engine = Engine::new(Config {
+            width: 16,
+            height: 16,
+            seed,
+            ..Config::default()
+        });
+        let id = engine.load_preset(preset).unwrap();
+        engine.switch_to(id, Transition::Cut).unwrap();
+        let mut rgba = vec![0; 16 * 16 * 4];
+        engine.render_into(1.0, &mut rgba, 16 * 4).unwrap();
+        rgba
+    }
+
+    #[test]
+    fn each_run_rolls_other_random_numbers() {
+        let first = run_seed();
+        std::thread::sleep(Duration::from_millis(2));
+        let second = run_seed();
+        assert_ne!(first, second);
+        assert_eq!(first_frame(first), first_frame(first));
+        assert_ne!(first_frame(first), first_frame(second));
     }
 
     #[test]
