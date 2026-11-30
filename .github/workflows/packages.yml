@@ -1,0 +1,124 @@
+name: Packages
+
+# Updates the AUR packages and the winget manifest when a release is published. The
+# release starts as a draft, so its download links are public only from this event.
+# A manual run updates them for a tag that is already published.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Published release tag, for example v0.2.3"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  TAG: ${{ github.event.release.tag_name || inputs.tag }}
+
+jobs:
+  aur:
+    name: AUR ${{ matrix.package }}
+    if: ${{ !contains(github.event.release.tag_name || inputs.tag, '-') }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - package: mavi
+            asset: ""
+            field: sha256sums
+          - package: mavi-bin
+            asset: mavi-x86_64-unknown-linux-gnu.tar.gz
+            field: sha256sums_x86_64
+    env:
+      PACKAGE: ${{ matrix.package }}
+      ASSET: ${{ matrix.asset }}
+      FIELD: ${{ matrix.field }}
+      AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+      AUR_USERNAME: ${{ secrets.AUR_USERNAME }}
+      AUR_EMAIL: ${{ secrets.AUR_EMAIL }}
+    steps:
+      - name: Checksum of the source
+        run: |
+          if [ -n "$ASSET" ]; then
+            url="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/$ASSET"
+          else
+            url="https://github.com/$GITHUB_REPOSITORY/archive/refs/tags/$TAG.tar.gz"
+          fi
+          sha=$(curl -fsSL "$url" | sha256sum | cut -d' ' -f1)
+          echo "SHA=$sha" >> "$GITHUB_ENV"
+          echo "VERSION=${TAG#v}" >> "$GITHUB_ENV"
+          echo "$url: $sha"
+
+      - name: Clone the AUR repository
+        run: |
+          mkdir -p ~/.ssh
+          printf '%s\n' "$AUR_SSH_PRIVATE_KEY" > ~/.ssh/aur
+          chmod 600 ~/.ssh/aur
+          ssh-keyscan aur.archlinux.org >> ~/.ssh/known_hosts
+          git config --global user.name "$AUR_USERNAME"
+          git config --global user.email "$AUR_EMAIL"
+          GIT_SSH_COMMAND='ssh -i ~/.ssh/aur -o IdentitiesOnly=yes' \
+            git clone "ssh://aur@aur.archlinux.org/$PACKAGE.git" aur
+
+      - name: Update the PKGBUILD
+        working-directory: aur
+        run: |
+          sed -i "s/^pkgver=.*/pkgver=$VERSION/; s/^pkgrel=.*/pkgrel=1/" PKGBUILD
+          sed -i "s/^$FIELD=.*/$FIELD=('$SHA')/" PKGBUILD
+          grep -E "^(pkgver|pkgrel|$FIELD)=" PKGBUILD
+
+      - name: Generate .SRCINFO
+        working-directory: aur
+        run: |
+          docker run --rm -v "$PWD:/pkg" archlinux:latest /bin/bash -c "
+            pacman -Syu --noconfirm --needed base-devel &&
+            useradd -m builder &&
+            chown -R builder:builder /pkg &&
+            cd /pkg &&
+            su builder -c 'makepkg --printsrcinfo' > .SRCINFO
+          "
+          sudo chown -R "$(id -u):$(id -g)" .
+
+      - name: Commit and push
+        working-directory: aur
+        run: |
+          git add PKGBUILD .SRCINFO
+          if git diff --cached --quiet; then
+            echo "Already at $VERSION"
+            exit 0
+          fi
+          git commit -m "Update to $VERSION"
+          GIT_SSH_COMMAND='ssh -i ~/.ssh/aur -o IdentitiesOnly=yes' git push
+
+  winget:
+    name: winget
+    if: ${{ !contains(github.event.release.tag_name || inputs.tag, '-') }}
+    runs-on: windows-latest
+    steps:
+      - name: Install cargo-binstall
+        uses: cargo-bins/cargo-binstall@5885714d0a40a14b2535c6ffc051fd8e49aa9665 # v1.27.0
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+
+      - name: Install komac
+        shell: pwsh
+        run: cargo binstall komac@2.15.0 -y
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+
+      - name: Submit to winget-pkgs
+        shell: pwsh
+        run: |
+          $Version = $env:TAG -replace '^v'
+          $Url = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$env:TAG/mavi-x86_64-pc-windows-msvc.zip"
+          komac update 'LargeModGames.mavi' --version $Version --urls $Url --submit
+        env:
+          GITHUB_TOKEN: ${{ secrets.WINGET_TOKEN }}
+          KOMAC_FORK_OWNER: LargeModGames
+          KOMAC_CREATED_WITH: mavi packages workflow
+          KOMAC_CREATED_WITH_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
