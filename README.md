@@ -15,15 +15,17 @@ the GPU through
 > `--photosensitive`) that slows down brightness changes and dims bright peaks. It
 > lowers the risk, but it cannot promise that no image triggers a reaction.
 
+![mavi in kitty at 60 frames per second: two MilkDrop presets that react to the music](.github/demo.webp)
+
 ## Install
 
 ```bash
 cargo install mavi --locked
 ```
 
-Prebuilt binaries for Windows, macOS (Apple Silicon and Intel) and Linux (x86_64) will
-be on the [GitHub Releases](https://github.com/LargeModGames/mavi/releases) page once
-the first release is published. The Linux binary needs glibc 2.39 or newer (Ubuntu 24.04,
+Prebuilt binaries for Windows, macOS (Apple Silicon and Intel) and Linux (x86_64) are
+on the [GitHub Releases](https://github.com/LargeModGames/mavi/releases) page. The
+Linux binary needs glibc 2.39 or newer (Ubuntu 24.04,
 Debian 13). `cargo install` needs PipeWire 0.3.53 or newer, so it also builds on Debian 12
 but not on Ubuntu 22.04. On a Mac, the binary and `cargo install` need macOS 14.2 or newer.
 The macOS binary is not notarized: when macOS blocks it after a browser download, run
