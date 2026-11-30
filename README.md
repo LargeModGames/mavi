@@ -15,7 +15,14 @@ the GPU through
 > `--photosensitive`) that slows down brightness changes and dims bright peaks. It
 > lowers the risk, but it cannot promise that no image triggers a reaction.
 
+![mavi in kitty: a blue and green MilkDrop preset with the status line below it](.github/screenshot.webp)
+
+<details>
+<summary>Show the animated demo (may contain flashing lights)</summary>
+
 ![mavi in kitty at 60 frames per second: two MilkDrop presets that react to the music](.github/demo.webp)
+
+</details>
 
 ## Install
 
