@@ -30,6 +30,14 @@ the GPU through
 cargo install mavi --locked
 ```
 
+On Arch Linux, install the prebuilt binary from the AUR
+([mavi-bin](https://aur.archlinux.org/packages/mavi-bin), or
+[mavi](https://aur.archlinux.org/packages/mavi) to build it from source):
+
+```bash
+yay -S mavi-bin
+```
+
 Prebuilt binaries for Windows, macOS (Apple Silicon and Intel) and Linux (x86_64) are
 on the [GitHub Releases](https://github.com/LargeModGames/mavi/releases) page. The
 Linux binary needs glibc 2.39 or newer (Ubuntu 24.04,
