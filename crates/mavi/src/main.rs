@@ -34,7 +34,8 @@ const BLEND_SECONDS: f64 = 3.0;
 const MESSAGE_TIME: Duration = Duration::from_secs(3);
 /// How long the hint about a preset folder stays on the status line.
 const HINT_TIME: Duration = Duration::from_secs(15);
-const FRAME_TIME: Duration = Duration::from_micros(16_667);
+/// One tidewarp step, rounded up so that a frame never runs zero steps.
+const FRAME_TIME: Duration = Duration::from_nanos(16_666_667);
 /// How often a failed, missing or outdated audio capture is opened again.
 const AUDIO_CHECK: Duration = Duration::from_secs(2);
 
@@ -688,6 +689,7 @@ fn play(
     let (mut image, mut sixel) = (Vec::new(), sixel::Encoder::default());
     let mut redraw = true;
     let mut frame_seconds = FRAME_TIME.as_secs_f64();
+    let mut deadline = Instant::now();
     loop {
         let frame_start = Instant::now();
         while event::poll(Duration::ZERO)? {
@@ -831,11 +833,20 @@ fn play(
         out.flush()?;
         redraw = false;
 
-        if let Some(rest) = FRAME_TIME.checked_sub(frame_start.elapsed()) {
+        deadline = next_deadline(deadline, Instant::now());
+        if let Some(rest) = deadline.checked_duration_since(Instant::now()) {
             std::thread::sleep(rest);
         }
         frame_seconds += (frame_start.elapsed().as_secs_f64() - frame_seconds) * 0.1;
     }
+}
+
+/// When the next frame starts: one [`FRAME_TIME`] after the `previous` start, so the
+/// loop keeps the engine's 60 Hz on average, or `now` when the loop is more than a
+/// frame late and must not hurry to catch up.
+fn next_deadline(previous: Instant, now: Instant) -> Instant {
+    let next = previous + FRAME_TIME;
+    if next + FRAME_TIME < now { now } else { next }
 }
 
 #[cfg(test)]
@@ -1123,6 +1134,32 @@ mod tests {
             let line = status_line(80, &hint, "loopback: Speakers", "60 fps");
             assert!(line.contains(&hint), "{line}");
         }
+    }
+
+    #[test]
+    fn frames_start_on_a_fixed_beat_whatever_their_work_takes() {
+        let start = Instant::now();
+        let (mut deadline, mut now) = (start, start);
+        for frame in 0..600u32 {
+            now += Duration::from_micros([4_000, 15_500, 9_000][frame as usize % 3]);
+            deadline = next_deadline(deadline, now);
+            now = now.max(deadline);
+        }
+        assert_eq!(deadline - start, FRAME_TIME * 600);
+    }
+
+    #[test]
+    fn a_frame_that_runs_late_is_made_up_by_the_next_one() {
+        let start = Instant::now();
+        let late = start + Duration::from_millis(20);
+        assert_eq!(next_deadline(start, late), start + FRAME_TIME);
+    }
+
+    #[test]
+    fn a_loop_more_than_a_frame_behind_starts_a_new_beat() {
+        let start = Instant::now();
+        let stalled = start + Duration::from_millis(100);
+        assert_eq!(next_deadline(start, stalled), stalled);
     }
 
     #[test]
