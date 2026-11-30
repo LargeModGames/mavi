@@ -170,6 +170,83 @@ pub fn cell_size(window: &crossterm::terminal::WindowSize) -> Option<(u32, u32)>
     })
 }
 
+/// A cell size in pixels written as `9x19`.
+pub fn parse_cell(text: &str) -> Option<(u32, u32)> {
+    let (width, height) = text.trim().split_once('x')?;
+    let size = |side: &str| side.parse().ok().filter(|n| (1..=1000).contains(n));
+    Some((size(width)?, size(height)?))
+}
+
+/// The engine size for an image of `size` on `area` cells: the width changes so that
+/// circles show round on cells that are `shown` pixels on the screen, when that is
+/// not the `cell` that the terminal reports. Windows Terminal reports 10x20 for every
+/// font and scales Sixel images to the real cell.
+pub fn render_size(
+    graphics: Graphics,
+    size: Size,
+    area: (u16, u16),
+    cell: (u32, u32),
+    shown: Option<(u32, u32)>,
+) -> (u32, u32) {
+    let aspect = pixel_aspect(graphics, size, area, cell, shown.unwrap_or(cell));
+    let width = f64::from(size.width);
+    let corrected = (width * aspect).round().max(1.0);
+    if (corrected - width).abs() <= width * 0.005 {
+        (size.width, size.height)
+    } else {
+        (corrected as u32, size.height)
+    }
+}
+
+/// How much wider than tall one pixel of the image shows on the screen.
+fn pixel_aspect(
+    graphics: Graphics,
+    size: Size,
+    (cols, rows): (u16, u16),
+    cell: (u32, u32),
+    shown: (u32, u32),
+) -> f64 {
+    let side = |n: u32| f64::from(n.max(1));
+    let (cols, rows) = (
+        side(u32::from(cols)),
+        side(u32::from(rows.saturating_sub(1))),
+    );
+    match graphics {
+        Graphics::Blocks => 2.0 * side(shown.0) / side(shown.1),
+        Graphics::Kitty => {
+            (cols * side(shown.0) / side(size.width)) / (rows * side(shown.1) / side(size.height))
+        }
+        Graphics::Sixel => (side(shown.0) / side(cell.0)) / (side(shown.1) / side(cell.1)),
+    }
+}
+
+/// Resizes each of the `height` rows of an RGBA image `from` pixels wide to `to` pixels,
+/// with linear interpolation.
+pub fn stretch_rows(rgba: &[u8], from: usize, to: usize, height: usize, out: &mut Vec<u8>) {
+    out.clear();
+    if from == 0 || to == 0 {
+        return;
+    }
+    let step = from as f64 / to as f64;
+    let taps: Vec<(usize, usize, u32)> = (0..to)
+        .map(|x| {
+            let at = ((x as f64 + 0.5) * step - 0.5).clamp(0.0, (from - 1) as f64);
+            let left = at as usize;
+            let weight = ((at - left as f64) * 256.0) as u32;
+            (left * 4, (left + 1).min(from - 1) * 4, weight)
+        })
+        .collect();
+    for row in rgba.chunks_exact(from * 4).take(height) {
+        for &(left, right, weight) in &taps {
+            for channel in 0..4 {
+                let a = u32::from(row[left + channel]);
+                let b = u32::from(row[right + channel]);
+                out.push(((a * (256 - weight) + b * weight + 128) >> 8) as u8);
+            }
+        }
+    }
+}
+
 /// The engine size and the Sixel enlargement for `cols` by `rows` cells, one row left for
 /// the status line.
 pub fn image_size(graphics: Graphics, (cols, rows): (u16, u16), cell: (u32, u32)) -> Size {
@@ -290,6 +367,75 @@ mod tests {
         assert!(size.width * size.height <= tidewarp_term::MAX_PIXELS);
         let small = image_size(Graphics::Kitty, (20, 6), (10, 20));
         assert_eq!((small.width, small.height, small.scale), (200, 100, 1));
+    }
+
+    #[test]
+    fn a_cell_parses_from_width_x_height() {
+        assert_eq!(parse_cell("9x19"), Some((9, 19)));
+        assert_eq!(parse_cell(" 12x23 "), Some((12, 23)));
+        for bad in ["9", "9x", "x19", "0x19", "9x0", "ax19", "9 x 19", "9x5000"] {
+            assert_eq!(parse_cell(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_real_cell_of_windows_terminal_narrows_the_sixel_render() {
+        for area in [(110, 32), (180, 34), (60, 56)] {
+            let size = image_size(Graphics::Sixel, area, DEFAULT_CELL);
+            let (width, height) =
+                render_size(Graphics::Sixel, size, area, DEFAULT_CELL, Some((9, 19)));
+            let wanted = f64::from(size.width) * 9.0 * 20.0 / (10.0 * 19.0);
+            assert!(
+                (f64::from(width) - wanted).abs() <= 0.5,
+                "{area:?}: {width}"
+            );
+            assert_eq!(height, size.height);
+        }
+    }
+
+    #[test]
+    fn a_reported_cell_keeps_the_render_size() {
+        for (graphics, cell) in [(Graphics::Sixel, DEFAULT_CELL), (Graphics::Kitty, (9, 19))] {
+            for area in [(110, 32), (180, 34), (60, 56), (20, 6)] {
+                let size = image_size(graphics, area, cell);
+                assert_eq!(
+                    render_size(graphics, size, area, cell, None),
+                    (size.width, size.height),
+                    "{graphics:?} {area:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn half_blocks_take_the_cell_shape_too() {
+        let size = image_size(Graphics::Blocks, (80, 24), DEFAULT_CELL);
+        assert_eq!(
+            render_size(Graphics::Blocks, size, (80, 24), DEFAULT_CELL, None),
+            (80, 46)
+        );
+        assert_eq!(
+            render_size(
+                Graphics::Blocks,
+                size,
+                (80, 24),
+                DEFAULT_CELL,
+                Some((9, 19))
+            ),
+            (76, 46)
+        );
+    }
+
+    #[test]
+    fn rows_stretch_with_linear_steps_and_keep_their_ends() {
+        let black_white = [0, 0, 0, 255, 255, 255, 255, 255];
+        let mut out = Vec::new();
+        stretch_rows(&black_white, 2, 4, 1, &mut out);
+        let red: Vec<u8> = out.chunks(4).map(|p| p[0]).collect();
+        assert_eq!(red, [0, 64, 191, 255]);
+        let image: Vec<u8> = (0..3 * 5 * 4).map(|i| (i * 7) as u8).collect();
+        stretch_rows(&image, 5, 5, 3, &mut out);
+        assert_eq!(out, image);
     }
 
     #[test]

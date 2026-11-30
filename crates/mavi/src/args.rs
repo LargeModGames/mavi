@@ -27,11 +27,14 @@ pub struct Args {
     pub textures: Vec<PathBuf>,
     /// The image protocol; without one, mavi asks the terminal.
     pub graphics: Option<Graphics>,
+    /// The cell size in screen pixels, for a terminal that reports another one.
+    pub cell: Option<(u32, u32)>,
 }
 
 /// The `--help` text.
 pub const HELP: &str = "\
-usage: mavi [--photosensitive] [--textures FOLDER]... [--graphics KIND] [preset folder]
+usage: mavi [--photosensitive] [--textures FOLDER]... [--graphics KIND] [--cell WxH]
+            [preset folder]
 
 mavi plays MilkDrop presets to the music on your computer, in the terminal.
 
@@ -47,6 +50,10 @@ options:
   --textures FOLDER  also read texture images from this folder
   --graphics KIND    draw with kitty, sixel or blocks; by default mavi asks the
                      terminal and takes the best one it supports
+  --cell WxH         the size of a character cell in screen pixels, for example
+                     9x19; give it when circles show as ovals. Windows Terminal
+                     reports 10x20 for every font. The cell key in settings.txt
+                     (cell=9x19) does the same for every run
   -h, --help         print this help
   -V, --version      print the version
 
@@ -92,6 +99,13 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Parsed, String> {
                     .ok_or("--graphics needs kitty, sixel or blocks")?;
                 run.graphics = Some(kind.parse()?);
             }
+            "--cell" => {
+                let size = args.next().ok_or("--cell needs a size, for example 9x19")?;
+                let cell = crate::graphics::parse_cell(&size);
+                run.cell = Some(cell.ok_or_else(|| {
+                    format!("--cell takes a size in pixels, for example 9x19, not: {size}")
+                })?);
+            }
             option if option.starts_with('-') => return Err(format!("unknown option: {arg}")),
             _ if run.folder.is_some() => {
                 return Err(format!("only one preset folder, but also got: {arg}"));
@@ -135,8 +149,20 @@ mod tests {
                 photosensitive: true,
                 textures: Vec::new(),
                 graphics: None,
+                cell: None,
             }))
         );
+    }
+
+    #[test]
+    fn cell_takes_a_width_and_a_height_in_pixels() {
+        let Ok(Parsed::Run(args)) = parse_strs(&["--cell", "9x19"]) else {
+            panic!("not a run");
+        };
+        assert_eq!(args.cell, Some((9, 19)));
+        let error = parse_strs(&["--cell", "9"]).unwrap_err();
+        assert!(error.contains("not: 9"), "{error}");
+        assert!(parse_strs(&["--cell"]).is_err());
     }
 
     #[test]
@@ -200,6 +226,7 @@ mod tests {
     fn the_help_lists_the_keys_and_the_settings_place() {
         for text in [
             "--photosensitive",
+            "--cell",
             "--help",
             "--version",
             "space",

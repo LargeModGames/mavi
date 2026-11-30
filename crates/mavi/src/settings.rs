@@ -11,6 +11,8 @@ pub struct Settings {
     pub warning_accepted: bool,
     /// The photosensitive mode was on when mavi last quit.
     pub photosensitive: bool,
+    /// The cell size in screen pixels that the user wrote, as `cell=9x19`.
+    pub cell: Option<(u32, u32)>,
 }
 
 impl Settings {
@@ -101,14 +103,15 @@ fn parse(text: &str) -> Settings {
         let Some((key, value)) = line.split_once('=') else {
             continue;
         };
-        let value = match value.trim() {
-            "true" => true,
-            "false" => false,
-            _ => continue,
+        let flag = match value.trim() {
+            "true" => Some(true),
+            "false" => Some(false),
+            _ => None,
         };
-        match key.trim() {
-            "warning_accepted" => settings.warning_accepted = value,
-            "photosensitive" => settings.photosensitive = value,
+        match (key.trim(), flag) {
+            ("warning_accepted", Some(flag)) => settings.warning_accepted = flag,
+            ("photosensitive", Some(flag)) => settings.photosensitive = flag,
+            ("cell", _) => settings.cell = crate::graphics::parse_cell(value),
             _ => {}
         }
     }
@@ -116,10 +119,14 @@ fn parse(text: &str) -> Settings {
 }
 
 fn format(settings: &Settings) -> String {
-    format!(
+    let mut text = format!(
         "warning_accepted={}\nphotosensitive={}\n",
         settings.warning_accepted, settings.photosensitive
-    )
+    );
+    if let Some((width, height)) = settings.cell {
+        text.push_str(&format!("cell={width}x{height}\n"));
+    }
+    text
 }
 
 #[cfg(test)]
@@ -203,8 +210,18 @@ mod tests {
             Settings {
                 warning_accepted: true,
                 photosensitive: false,
+                cell: None,
             }
         );
+    }
+
+    #[test]
+    fn a_cell_size_is_read_and_written_back() {
+        let settings = parse("warning_accepted=true\ncell = 9x19\n");
+        assert_eq!(settings.cell, Some((9, 19)));
+        assert_eq!(parse(&format(&settings)), settings);
+        assert!(format(&settings).ends_with("cell=9x19\n"));
+        assert_eq!(parse("cell=wide\n").cell, None);
     }
 
     #[test]
@@ -217,6 +234,7 @@ mod tests {
         let settings = Settings {
             warning_accepted: true,
             photosensitive: false,
+            cell: None,
         };
         assert_eq!(
             format(&settings),
@@ -238,6 +256,7 @@ mod tests {
         let settings = Settings {
             warning_accepted: true,
             photosensitive: true,
+            cell: Some((9, 19)),
         };
         save_to(&settings, &path).unwrap();
         let loaded = load_from(&path);

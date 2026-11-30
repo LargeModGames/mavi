@@ -50,6 +50,7 @@ mavi --graphics blocks    # draw with color blocks, also where an image protocol
 | `--photosensitive` | start in the photosensitive mode |
 | `--textures FOLDER` | also read texture images from this folder; give it more than once for more folders |
 | `--graphics KIND` | draw with `kitty`, `sixel` or `blocks` instead of the best one the terminal reports |
+| `--cell WxH` | the size of a character cell in screen pixels, for example `9x19`, when circles show as ovals (see [Round circles](#round-circles)) |
 | `-h`, `--help` | print the help |
 | `-V`, `--version` | print the version |
 
@@ -108,6 +109,22 @@ At start, mavi asks the terminal which image protocol it has and takes the best 
 - Color blocks (`▀`): two pixels per character, in any truecolor terminal.
 
 Inside tmux and screen mavi does not ask for Kitty graphics.
+
+### Round circles
+
+mavi shapes the picture from the cell size that the terminal reports. Windows Terminal
+reports 10x20 pixels for every font and then scales the Sixel image to the real cell,
+so with most fonts circles show as ovals. Give the real cell size in screen pixels with
+`--cell`, or for every run as a line in `settings.txt`:
+
+```text
+cell=9x19
+```
+
+To find the size, take a screenshot and divide the width of the text area in pixels by
+the columns, and its height by the rows. For example, CaskaydiaCove NF at 12 pt on a
+100 % display scale has cells of 9x19. When you change the font, its size or the zoom
+of the terminal, the cell size changes too.
 
 ### Tested terminals
 

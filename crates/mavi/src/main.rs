@@ -123,6 +123,7 @@ fn run(args: &Args, settings: &mut Settings) -> io::Result<()> {
     let display = Display {
         mode,
         cell: support.cell.unwrap_or(graphics::DEFAULT_CELL),
+        shown: args.cell.or(settings.cell),
         colors: support.colors.unwrap_or(256),
     };
     let result = play(&mut out, args, settings, capture, display);
@@ -169,6 +170,8 @@ struct Display {
     mode: Graphics,
     /// Pixels per cell, width and height.
     cell: (u32, u32),
+    /// The cell size on the screen that the user gave, when the terminal reports another.
+    shown: Option<(u32, u32)>,
     /// Sixel color registers.
     colors: u32,
 }
@@ -641,10 +644,11 @@ fn play(
     let (mut cols, mut rows) = terminal::size()?;
     let mut cell = display.cell;
     let mut size = graphics::image_size(display.mode, (cols, rows), cell);
+    let render = graphics::render_size(display.mode, size, (cols, rows), cell, display.shown);
     let seed = run_seed();
     let config = Config {
-        width: size.width,
-        height: size.height,
+        width: render.0,
+        height: render.1,
         comfort: comfort(settings),
         seed,
         ..Config::default()
@@ -691,7 +695,7 @@ fn play(
     let mut hold = false;
     let mut search: Option<Search> = None;
     let mut samples = Vec::new();
-    let mut rgba = Vec::new();
+    let (mut rgba, mut stretched) = (Vec::new(), Vec::new());
     let (mut frame, mut previous) = (Frame::default(), Frame::default());
     let (mut image, mut sixel) = (Vec::new(), sixel::Encoder::default());
     let mut redraw = true;
@@ -748,7 +752,9 @@ fn play(
                 cell = new_cell;
             }
             size = graphics::image_size(display.mode, (cols, rows), cell);
-            player.engine.resize(size.width, size.height);
+            let (width, height) =
+                graphics::render_size(display.mode, size, (cols, rows), cell, display.shown);
+            player.engine.resize(width, height);
             redraw = true;
             queue!(out, terminal::Clear(ClearType::All))?;
         }
@@ -790,6 +796,13 @@ fn play(
             }
             Err(e) => return Err(io::Error::other(e.to_string())),
         }
+        let (pixels, w) = if w == size.width as usize {
+            (&rgba, w)
+        } else {
+            let to = size.width as usize;
+            graphics::stretch_rows(&rgba, w, to, h, &mut stretched);
+            (&stretched, to)
+        };
         let status = if let Some(search) = &search {
             search_line(
                 usize::from(cols),
@@ -819,20 +832,20 @@ fn play(
         // The terminal shows the frame when it is complete, so a Kitty image that is
         // replaced does not blank out.
         queue!(out, terminal::BeginSynchronizedUpdate)?;
-        // The engine clamps each side to the GPU limit, so its size is the size of `rgba`.
+        // The engine clamps each side to the GPU limit, so its height is the height of `pixels`.
         let rendered = (w as u32, h as u32);
         match display.mode {
             Graphics::Blocks => {
-                frame.fill(&rgba, w, h);
+                frame.fill(pixels, w, h);
                 screen::draw(out, &frame, (!redraw).then_some(&previous), &status)?;
                 std::mem::swap(&mut frame, &mut previous);
             }
             Graphics::Kitty => {
-                kitty::encode(&rgba, rendered, (cols, status_row), KITTY_ID, &mut image);
+                kitty::encode(pixels, rendered, (cols, status_row), KITTY_ID, &mut image);
                 screen::draw_image(out, &image, status_row, usize::from(cols), &status)?;
             }
             Graphics::Sixel => {
-                sixel.encode(&rgba, rendered, size.scale, display.colors, &mut image);
+                sixel.encode(pixels, rendered, size.scale, display.colors, &mut image);
                 screen::draw_image(out, &image, status_row, usize::from(cols), &status)?;
             }
         }
