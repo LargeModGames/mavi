@@ -4,8 +4,8 @@
 use std::io::{self, Read, Write};
 use std::time::Duration;
 
-use tidewarp_term::Protocol;
 pub use tidewarp_term::Size;
+use tidewarp_term::{Protocol, kitty};
 
 /// The image protocol.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -35,6 +35,8 @@ impl std::str::FromStr for Graphics {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Support {
     pub kitty: bool,
+    /// The terminal reads Kitty frames from temporary files on this machine.
+    pub kitty_files: bool,
     pub sixel: bool,
     /// Pixels per cell, width and height.
     pub cell: Option<(u32, u32)>,
@@ -58,6 +60,10 @@ impl Support {
 /// A Kitty graphics query. tmux and screen take it as a window title, so it is left out
 /// there.
 const KITTY_QUERY: &[u8] = b"\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\";
+
+/// The image id of the query for frames through temporary files; it is not answered over
+/// ssh, as the terminal does not find the file.
+const FILE_QUERY_ID: u32 = 32;
 
 /// The cell size in pixels, the number of Sixel color registers, and the primary device
 /// attributes. Every terminal answers the last one, so its reply ends the wait.
@@ -87,8 +93,14 @@ pub fn query(out: &mut impl Write, timeout: Duration) -> io::Result<Support> {
     let multiplexer = env("TMUX").is_some()
         || env("STY").is_some()
         || env("TERM").is_some_and(|t| t.starts_with("screen") || t.starts_with("tmux"));
+    // Kept until the reply is in, so the query file exists while the terminal reads it.
+    let mut files = kitty::FileFrames::default();
     if !multiplexer {
         out.write_all(KITTY_QUERY)?;
+        let mut file_query = Vec::new();
+        if files.query(FILE_QUERY_ID, &mut file_query).is_ok() {
+            out.write_all(&file_query)?;
+        }
     }
     out.write_all(QUERY)?;
     out.flush()?;
@@ -112,6 +124,7 @@ fn kitty_behind_conpty(term_program: Option<&str>, reply: &[u8]) -> bool {
 pub fn parse(reply: &[u8]) -> Support {
     let mut support = Support {
         kitty: find(reply, b"\x1b_Gi=31;OK").is_some(),
+        kitty_files: find(reply, format!("\x1b_Gi={FILE_QUERY_ID};OK").as_bytes()).is_some(),
         ..Support::default()
     };
     for (private, params, end) in csi_replies(reply) {
@@ -284,6 +297,7 @@ mod tests {
             support,
             Support {
                 kitty: false,
+                kitty_files: false,
                 sixel: true,
                 cell: Some((10, 20)),
                 colors: None,
@@ -317,6 +331,16 @@ mod tests {
         let reply = b"\x1b_Gi=31;OK\x1b\\\x1b[?62;52;c";
         assert!(has_da1(reply));
         assert_eq!(parse(reply).best(), Graphics::Kitty);
+    }
+
+    #[test]
+    fn a_local_kitty_reads_frames_from_files() {
+        let local = b"\x1b_Gi=31;OK\x1b\\\x1b_Gi=32;OK\x1b\\\x1b[?62;52;c";
+        assert!(parse(local).kitty_files);
+        // Over ssh the terminal does not find the file and answers with an error.
+        let remote = b"\x1b_Gi=31;OK\x1b\\\x1b_Gi=32;ENOENT:No such file\x1b\\\x1b[?62;52;c";
+        let support = parse(remote);
+        assert!(support.kitty && !support.kitty_files);
     }
 
     #[test]

@@ -104,7 +104,10 @@ status line names the source it captures.
 
 At start, mavi asks the terminal which image protocol it has and takes the best one:
 
-- Kitty graphics: the terminal scales the image to the window.
+- Kitty graphics: the best picture. Full color at up to four times the pixels of Sixel,
+  scaled smoothly by the terminal. When the terminal runs on the same machine, frames
+  go to it as temporary files in `/dev/shm`, so 60 frames per second hold in a large
+  window; over ssh they go through the terminal stream.
 - Sixel: up to 256 colors, chosen again for each frame.
 - Color blocks (`▀`): two pixels per character, in any truecolor terminal.
 
@@ -133,7 +136,7 @@ of the terminal, the cell size changes too.
 | Windows Terminal | Sixel | yes |
 | WezTerm | Kitty graphics | yes |
 | foot | Sixel | yes, on Linux |
-| Kitty | Kitty graphics | no: the protocol is implemented, but not tested in Kitty |
+| kitty | Kitty graphics | yes, on Linux: 60 frames per second in a large window |
 | Others | color blocks, or Kitty or Sixel when the terminal reports it | no |
 
 ## Where to find presets

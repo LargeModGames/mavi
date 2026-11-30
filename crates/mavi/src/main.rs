@@ -133,6 +133,7 @@ fn run(args: &Args, settings: &mut Settings) -> io::Result<()> {
             .unwrap_or(graphics::DEFAULT_CELL),
         shown: args.cell.or(settings.cell),
         colors: support.colors.unwrap_or(256),
+        kitty_files: support.kitty_files,
     };
     let result = play(&mut out, args, settings, capture, display);
     let _ = out.flush();
@@ -182,6 +183,8 @@ struct Display {
     shown: Option<(u32, u32)>,
     /// Sixel color registers.
     colors: u32,
+    /// Kitty frames go through temporary files instead of the terminal stream.
+    kitty_files: bool,
 }
 
 fn restore() {
@@ -706,6 +709,7 @@ fn play(
     let (mut rgba, mut stretched) = (Vec::new(), Vec::new());
     let (mut frame, mut previous) = (Frame::default(), Frame::default());
     let (mut image, mut sixel) = (Vec::new(), sixel::Encoder::default());
+    let mut files = display.kitty_files.then(kitty::FileFrames::default);
     let mut redraw = true;
     let mut frame_seconds = FRAME_TIME.as_secs_f64();
     let mut deadline = Instant::now();
@@ -849,7 +853,17 @@ fn play(
                 std::mem::swap(&mut frame, &mut previous);
             }
             Graphics::Kitty => {
-                kitty::encode(pixels, rendered, (cols, status_row), KITTY_ID, &mut image);
+                let area = (cols, status_row);
+                let sent = files.as_mut().is_some_and(|files| {
+                    files
+                        .encode(pixels, rendered, area, KITTY_ID, &mut image)
+                        .is_ok()
+                });
+                if !sent {
+                    // A file that cannot be written ends the file path for this run.
+                    files = None;
+                    kitty::encode(pixels, rendered, area, KITTY_ID, &mut image);
+                }
                 screen::draw_image(out, &image, status_row, usize::from(cols), &status)?;
             }
             Graphics::Sixel => {
