@@ -4,6 +4,23 @@ All notable changes to this project are documented in this file. The format is b
 on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- `--cell WxH` and the `cell=9x19` line in `settings.txt` give the real cell size in
+  screen pixels. With it, circles show round in Windows Terminal, which reports 10x20
+  for every font.
+
+### Fixed
+
+- On Windows, the audio capture no longer opens again every 2 seconds after a buffer
+  overrun, and the check of the default output runs on its own thread, so the picture
+  no longer stops for a moment every 2 seconds.
+- Frames keep the 60 Hz beat of the engine, so fewer frames run two steps of motion.
+- Each start gets a new random seed, so presets that use `rand()` or random textures
+  look different on each run.
+
 ## [0.1.1] - 2026-11-29
 
 ### Added
