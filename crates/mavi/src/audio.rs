@@ -1,8 +1,12 @@
 //! Capture of the audio the computer plays.
 
 use std::collections::VecDeque;
+#[cfg(target_os = "windows")]
+use std::sync::Weak;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+#[cfg(target_os = "windows")]
+use std::time::Duration;
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{
@@ -16,9 +20,8 @@ pub struct Capture {
     source: String,
     channels: u8,
     sample_rate: u32,
-    failed: Arc<AtomicBool>,
-    /// For a loopback, the name of the default output device it captures.
-    default_output: Option<String>,
+    /// Set when the stream fails or, for a loopback, when the default output changes.
+    stale: Arc<AtomicBool>,
 }
 
 impl Capture {
@@ -58,18 +61,10 @@ impl Capture {
     }
 
     /// True when the stream failed, or when the default output changed after a loopback
-    /// of it opened; the caller then opens a new capture.
+    /// of it opened; the caller then opens a new capture. It only reads a flag, as a
+    /// thread of its own watches the default output.
     pub fn is_stale(&self) -> bool {
-        let now = self.default_output.as_ref().map(|_| {
-            cpal::default_host()
-                .default_output_device()
-                .map(|d| device_name(&d))
-        });
-        stale(
-            self.failed.load(Ordering::Relaxed),
-            self.default_output.as_deref(),
-            now.as_ref().map(|n| n.as_deref()),
-        )
+        self.stale.load(Ordering::Relaxed)
     }
 
     /// Replaces the contents of `out` with the interleaved samples in `[-1, 1]` captured
@@ -87,9 +82,41 @@ fn open_loopback(host: &cpal::Host) -> Result<Capture, String> {
     let device = host.default_output_device().ok_or("no output device")?;
     let config = device.default_output_config().map_err(|e| e.to_string())?;
     let name = device_name(&device);
-    let mut capture = start(&device, config, format!("loopback: {name}"))?;
-    capture.default_output = Some(name);
+    let capture = start(&device, config, format!("loopback: {name}"))?;
+    watch_default_output(name, Arc::downgrade(&capture.stale));
     Ok(capture)
+}
+
+/// How often the watch thread lists the default output.
+#[cfg(target_os = "windows")]
+const WATCH_INTERVAL: Duration = Duration::from_secs(2);
+
+/// Sets `stale` when the default output is no longer `opened`. The device list takes
+/// about 15 ms on Windows, so the check runs on its own thread, which ends when the
+/// capture is dropped or stale.
+#[cfg(target_os = "windows")]
+fn watch_default_output(opened: String, stale: Weak<AtomicBool>) {
+    let watch = move || {
+        loop {
+            std::thread::sleep(WATCH_INTERVAL);
+            let Some(stale) = stale.upgrade() else {
+                return;
+            };
+            if stale.load(Ordering::Relaxed) {
+                return;
+            }
+            let now = cpal::default_host()
+                .default_output_device()
+                .map(|d| device_name(&d));
+            if output_changed(&opened, now.as_deref()) {
+                stale.store(true, Ordering::Relaxed);
+                return;
+            }
+        }
+    };
+    let _ = std::thread::Builder::new()
+        .name("mavi-output-watch".to_string())
+        .spawn(watch);
 }
 
 #[cfg(target_os = "linux")]
@@ -181,20 +208,20 @@ fn start(
     let buffer = Arc::new(Mutex::new(Bounded::new(
         sample_rate as usize * usize::from(channels),
     )));
-    let failed = Arc::new(AtomicBool::new(false));
+    let stale = Arc::new(AtomicBool::new(false));
     let stream = match config.sample_format() {
-        SampleFormat::F32 => build::<f32>(device, &config, &buffer, &failed),
-        SampleFormat::F64 => build::<f64>(device, &config, &buffer, &failed),
-        SampleFormat::I8 => build::<i8>(device, &config, &buffer, &failed),
-        SampleFormat::I16 => build::<i16>(device, &config, &buffer, &failed),
-        SampleFormat::I24 => build::<I24>(device, &config, &buffer, &failed),
-        SampleFormat::I32 => build::<i32>(device, &config, &buffer, &failed),
-        SampleFormat::I64 => build::<i64>(device, &config, &buffer, &failed),
-        SampleFormat::U8 => build::<u8>(device, &config, &buffer, &failed),
-        SampleFormat::U16 => build::<u16>(device, &config, &buffer, &failed),
-        SampleFormat::U24 => build::<U24>(device, &config, &buffer, &failed),
-        SampleFormat::U32 => build::<u32>(device, &config, &buffer, &failed),
-        SampleFormat::U64 => build::<u64>(device, &config, &buffer, &failed),
+        SampleFormat::F32 => build::<f32>(device, &config, &buffer, &stale),
+        SampleFormat::F64 => build::<f64>(device, &config, &buffer, &stale),
+        SampleFormat::I8 => build::<i8>(device, &config, &buffer, &stale),
+        SampleFormat::I16 => build::<i16>(device, &config, &buffer, &stale),
+        SampleFormat::I24 => build::<I24>(device, &config, &buffer, &stale),
+        SampleFormat::I32 => build::<i32>(device, &config, &buffer, &stale),
+        SampleFormat::I64 => build::<i64>(device, &config, &buffer, &stale),
+        SampleFormat::U8 => build::<u8>(device, &config, &buffer, &stale),
+        SampleFormat::U16 => build::<u16>(device, &config, &buffer, &stale),
+        SampleFormat::U24 => build::<U24>(device, &config, &buffer, &stale),
+        SampleFormat::U32 => build::<u32>(device, &config, &buffer, &stale),
+        SampleFormat::U64 => build::<u64>(device, &config, &buffer, &stale),
         other => return Err(format!("unsupported sample format {other}")),
     }?;
     stream.play().map_err(|e| e.to_string())?;
@@ -204,8 +231,7 @@ fn start(
         source,
         channels,
         sample_rate,
-        failed,
-        default_output: None,
+        stale,
     })
 }
 
@@ -235,10 +261,11 @@ where
         .map_err(|e| e.to_string())
 }
 
-/// Whether a capture must open again: its stream failed, or it captures the default
-/// output `opened` and the default output is `now` another device (`Some(None)`: none).
-fn stale(failed: bool, opened: Option<&str>, now: Option<Option<&str>>) -> bool {
-    failed || matches!((opened, now), (Some(opened), Some(now)) if now != Some(opened))
+/// Whether a loopback of the default output `opened` must open again, now that the
+/// default output is `now` (`None`: there is none).
+#[cfg(any(target_os = "windows", test))]
+fn output_changed(opened: &str, now: Option<&str>) -> bool {
+    now != Some(opened)
 }
 
 fn to_f32<T: Sample>(sample: T) -> f32
@@ -341,16 +368,10 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_stream_is_stale() {
-        assert!(stale(true, None, None));
-        assert!(!stale(false, None, None));
-    }
-
-    #[test]
     fn a_loopback_is_stale_when_the_default_output_changes_or_goes() {
-        assert!(!stale(false, Some("Speakers"), Some(Some("Speakers"))));
-        assert!(stale(false, Some("Speakers"), Some(Some("Headphones"))));
-        assert!(stale(false, Some("Speakers"), Some(None)));
+        assert!(!output_changed("Speakers", Some("Speakers")));
+        assert!(output_changed("Speakers", Some("Headphones")));
+        assert!(output_changed("Speakers", None));
     }
 
     #[test]
@@ -418,5 +439,28 @@ mod tests {
         );
         assert!(samples.len() <= capture.sample_rate() as usize * usize::from(capture.channels()));
         assert_eq!(samples.len() % usize::from(capture.channels()), 0);
+    }
+
+    #[test]
+    #[ignore = "needs an audio device"]
+    fn the_stale_check_does_not_list_the_devices() {
+        use std::time::{Duration, Instant};
+        let capture = Capture::open().expect("open");
+        let average = |f: &dyn Fn()| {
+            let start = Instant::now();
+            for _ in 0..20 {
+                f();
+            }
+            start.elapsed() / 20
+        };
+        let check = average(&|| {
+            std::hint::black_box(capture.is_stale());
+        });
+        let list = average(&|| {
+            let output = cpal::default_host().default_output_device();
+            std::hint::black_box(output.map(|d| device_name(&d)));
+        });
+        println!("is_stale {check:?}, default output name {list:?}");
+        assert!(check < Duration::from_micros(100), "{check:?}");
     }
 }
