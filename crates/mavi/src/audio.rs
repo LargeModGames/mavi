@@ -10,7 +10,8 @@ use std::time::Duration;
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{
-    Device, FromSample, I24, Sample, SampleFormat, SizedSample, SupportedStreamConfig, U24,
+    Device, ErrorKind, FromSample, I24, Sample, SampleFormat, SizedSample, SupportedStreamConfig,
+    U24,
 };
 
 /// An open capture stream. Samples wait in a bounded buffer until [`Capture::drain`].
@@ -255,10 +256,20 @@ where
                     buffer.push(data.iter().map(|&s| to_f32(s)));
                 }
             },
-            move |_| failed.store(true, Ordering::Relaxed),
+            move |e: cpal::Error| {
+                if ends_stream(e.kind()) {
+                    failed.store(true, Ordering::Relaxed);
+                }
+            },
             None,
         )
         .map_err(|e| e.to_string())
+}
+
+/// Whether a stream error of this kind stops the capture. A WASAPI loopback reports an
+/// overrun soon after it opens and then plays on, so that one must not open it again.
+fn ends_stream(kind: ErrorKind) -> bool {
+    !matches!(kind, ErrorKind::Xrun | ErrorKind::RealtimeDenied)
 }
 
 /// Whether a loopback of the default output `opened` must open again, now that the
@@ -439,6 +450,22 @@ mod tests {
         );
         assert!(samples.len() <= capture.sample_rate() as usize * usize::from(capture.channels()));
         assert_eq!(samples.len() % usize::from(capture.channels()), 0);
+    }
+
+    #[test]
+    fn glitches_do_not_end_the_capture_but_a_lost_device_does() {
+        assert!(!ends_stream(ErrorKind::Xrun));
+        assert!(!ends_stream(ErrorKind::RealtimeDenied));
+        assert!(ends_stream(ErrorKind::DeviceNotAvailable));
+        assert!(ends_stream(ErrorKind::StreamInvalidated));
+    }
+
+    #[test]
+    #[ignore = "needs an audio device"]
+    fn a_working_capture_stays_fresh() {
+        let capture = Capture::open().expect("open");
+        std::thread::sleep(std::time::Duration::from_secs(3));
+        assert!(!capture.is_stale(), "{}", capture.source());
     }
 
     #[test]
