@@ -13,3 +13,8 @@ repository = "https://github.com/LargeModGames/mavi"
 [workspace.lints.rust]
 unsafe_code = "forbid"
 missing_docs = "warn"
+
+# Until the next tidewarp release: the engine and encoder fixes from tidewarp main.
+[patch.crates-io]
+tidewarp = { git = "https://github.com/LargeModGames/tidewarp", rev = "fe407ff" }
+tidewarp-term = { git = "https://github.com/LargeModGames/tidewarp", rev = "fe407ff" }

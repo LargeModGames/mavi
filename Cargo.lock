@@ -1730,8 +1730,7 @@ dependencies = [
 [[package]]
 name = "tidewarp"
 version = "0.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b0c5bee0221e874c236e98e7d5a2d55720003d6a4475ca545c62622210073b26"
+source = "git+https://github.com/LargeModGames/tidewarp?rev=fe407ff#fe407ffccbbaab32bd3bcd132b6e88cd96afa82e"
 dependencies = [
  "bytemuck",
  "image",
@@ -1744,8 +1743,7 @@ dependencies = [
 [[package]]
 name = "tidewarp-term"
 version = "0.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "07b61a861fe1372f0a7789cca55046f41b39cc3479e6e585ecdcefc6ce3d72a3"
+source = "git+https://github.com/LargeModGames/tidewarp?rev=fe407ff#fe407ffccbbaab32bd3bcd132b6e88cd96afa82e"
 
 [[package]]
 name = "tokio"
