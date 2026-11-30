@@ -4,6 +4,17 @@ All notable changes to this project are documented in this file. The format is b
 on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- kitty on Linux showed color blocks instead of Kitty images. kitty ends its device
+  attributes reply with an empty parameter (`ESC[?62;52;c`), which mavi did not
+  accept, so it waited out the query and took the terminal for one without graphics.
+- When the terminal does not answer the cell size query, as kitty does after the Kitty
+  query, mavi takes the cell size from the window size, so the picture has the right
+  shape from the start.
+
 ## [0.2.0] - 2026-11-30
 
 ### Added

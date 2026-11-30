@@ -122,7 +122,15 @@ fn run(args: &Args, settings: &mut Settings) -> io::Result<()> {
     KITTY_USED.store(mode == Graphics::Kitty, Ordering::Relaxed);
     let display = Display {
         mode,
-        cell: support.cell.unwrap_or(graphics::DEFAULT_CELL),
+        // kitty does not answer the cell query when it follows the Kitty query.
+        cell: support
+            .cell
+            .or_else(|| {
+                terminal::window_size()
+                    .ok()
+                    .and_then(|w| graphics::cell_size(&w))
+            })
+            .unwrap_or(graphics::DEFAULT_CELL),
         shown: args.cell.or(settings.cell),
         colors: support.colors.unwrap_or(256),
     };

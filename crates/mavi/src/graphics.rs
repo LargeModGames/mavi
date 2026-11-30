@@ -126,7 +126,8 @@ pub fn parse(reply: &[u8]) -> Support {
 }
 
 /// The CSI replies in `reply`: whether they start with `?`, their numbers, and the final
-/// byte. A reply with a number that does not parse is skipped.
+/// byte. An empty number is 0, as in kitty's `ESC[?62;52;c`; a reply with a number that
+/// does not parse is skipped.
 fn csi_replies(reply: &[u8]) -> impl Iterator<Item = (bool, Vec<u32>, u8)> + '_ {
     let mut at = 0;
     std::iter::from_fn(move || {
@@ -141,7 +142,13 @@ fn csi_replies(reply: &[u8]) -> impl Iterator<Item = (bool, Vec<u32>, u8)> + '_ 
             let numbers: Option<Vec<u32>> = std::str::from_utf8(&params[..len])
                 .ok()?
                 .split(';')
-                .map(|p| p.parse().ok())
+                .map(|p| {
+                    if p.is_empty() {
+                        Some(0)
+                    } else {
+                        p.parse().ok()
+                    }
+                })
                 .collect();
             if let Some(numbers) = numbers {
                 return Some((private, numbers, params[len]));
@@ -301,6 +308,14 @@ mod tests {
     #[test]
     fn a_kitty_reply_wins_over_sixel() {
         let reply = b"\x1b_Gi=31;OK\x1b\\\x1b[6;18;9t\x1b[?62;4;22c";
+        assert_eq!(parse(reply).best(), Graphics::Kitty);
+    }
+
+    #[test]
+    fn kitty_ends_its_device_attributes_with_an_empty_parameter() {
+        // kitty 0.49 on Linux: no cell size reply, and a `;` before the final `c`.
+        let reply = b"\x1b_Gi=31;OK\x1b\\\x1b[?62;52;c";
+        assert!(has_da1(reply));
         assert_eq!(parse(reply).best(), Graphics::Kitty);
     }
 
