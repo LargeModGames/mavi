@@ -811,7 +811,7 @@ checksum = "dae608c151f68243f2b000364e1f7b186d9c29845f7d2d85bd31b9ad77ad552b"
 
 [[package]]
 name = "mavi"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "cpal",
  "crossterm",
@@ -1729,8 +1729,9 @@ dependencies = [
 
 [[package]]
 name = "tidewarp"
-version = "0.4.0"
-source = "git+https://github.com/LargeModGames/tidewarp?rev=fe407ff#fe407ffccbbaab32bd3bcd132b6e88cd96afa82e"
+version = "0.4.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3788724b18ef4b22402357048dc7b9e2b3041905d4dcc11770e3c4224d90c78f"
 dependencies = [
  "bytemuck",
  "image",
@@ -1742,8 +1743,9 @@ dependencies = [
 
 [[package]]
 name = "tidewarp-term"
-version = "0.4.0"
-source = "git+https://github.com/LargeModGames/tidewarp?rev=fe407ff#fe407ffccbbaab32bd3bcd132b6e88cd96afa82e"
+version = "0.4.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8169bf05abc31d9e932b4ad33b1f738cb6b7a8a9cbfef55727c38981c5e49fcc"
 
 [[package]]
 name = "tokio"

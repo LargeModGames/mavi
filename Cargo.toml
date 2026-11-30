@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.1.1"
+version = "0.2.0"
 authors = ["LargeModGames <LargeModGames@gmail.com>"]
 edition = "2024"
 rust-version = "1.89"
@@ -13,8 +13,3 @@ repository = "https://github.com/LargeModGames/mavi"
 [workspace.lints.rust]
 unsafe_code = "forbid"
 missing_docs = "warn"
-
-# Until the next tidewarp release: the engine and encoder fixes from tidewarp main.
-[patch.crates-io]
-tidewarp = { git = "https://github.com/LargeModGames/tidewarp", rev = "fe407ff" }
-tidewarp-term = { git = "https://github.com/LargeModGames/tidewarp", rev = "fe407ff" }
