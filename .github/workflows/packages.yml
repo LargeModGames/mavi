@@ -2,7 +2,8 @@ name: Packages
 
 # Updates the AUR packages and the winget manifest when a release is published. The
 # release starts as a draft, so its download links are public only from this event.
-# A manual run updates them for a tag that is already published.
+# release.yml calls it after it publishes a release. A manual run updates them for a tag
+# that is already published.
 on:
   release:
     types: [published]
@@ -10,6 +11,12 @@ on:
     inputs:
       tag:
         description: "Published release tag, for example v0.2.3"
+        required: true
+        type: string
+  workflow_call:
+    inputs:
+      tag:
+        description: "Published release tag"
         required: true
         type: string
 

@@ -51,6 +51,8 @@ Also run any cargo command after you edit a `Cargo.toml`, so `Cargo.lock` update
 
 CI then runs clippy and the tests on Linux, Windows and macOS, and checks that the minimum Rust version still builds ([`ci.yml`](.github/workflows/ci.yml)).
 
+A `v*` tag that names the workspace version builds the archives and publishes the GitHub release. Then it updates the AUR and winget packages and publishes mavi to crates.io ([`release.yml`](.github/workflows/release.yml), [`packages.yml`](.github/workflows/packages.yml)). A tag with `-` stays a draft.
+
 Add or update tests when you change behavior, and add a line under `Unreleased` in [`CHANGELOG.md`](CHANGELOG.md) for a change users notice.
 
 ## Presets and other visualizers
