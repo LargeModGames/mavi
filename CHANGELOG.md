@@ -4,6 +4,15 @@ All notable changes to this project are documented in this file. The format is b
 on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.3] - 2026-12-01
+
+### Changed
+
+- mavi uses tidewarp 0.4.3 with wgslift 0.2. Shader presets that use shifts,
+  `0xFFFFFFFF`, `?:` on vectors, named constants in array sizes, `case` blocks in
+  braces, sampler arrays, `refract`, `faceforward`, `ldexp`, `frexp`, `rcp` or `mad` now
+  translate. The presets of the Cream of the Crop pack look the same as before.
+
 ## [0.2.2] - 2026-12-01
 
 ### Changed
